@@ -1,0 +1,192 @@
+package com.tefaalexandria.qwenchat
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.IBinder
+
+/**
+ * Holds the network call to the model. It runs as a foreground service, so the answer keeps
+ * arriving while the screen is off or the user is in another app.
+ */
+class ChatService : Service() {
+
+    companion object {
+        const val ACTION_SEND = "com.tefaalexandria.qwenchat.action.SEND"
+        const val ACTION_RESUME = "com.tefaalexandria.qwenchat.action.RESUME"
+        const val EXTRA_TEXT = "extra_text"
+        const val ACTION_CHAT_UPDATED = "com.tefaalexandria.qwenchat.CHAT_UPDATED"
+        const val EXTRA_LIVE = "extra_live"
+
+        private const val CHANNEL_ID = "qwen_chat"
+        private const val NOTIF_PROGRESS = 4242
+        private const val NOTIF_DONE = 4243
+        private const val STALE_REQUEST_MS = 15 * 60 * 1000L
+
+        fun startSend(ctx: Context, text: String) {
+            start(ctx, Intent(ctx, ChatService::class.java).setAction(ACTION_SEND).putExtra(EXTRA_TEXT, text))
+        }
+
+        /** Called when the app comes back and a request is still marked as waiting. */
+        fun ensureRunning(ctx: Context) {
+            start(ctx, Intent(ctx, ChatService::class.java).setAction(ACTION_RESUME))
+        }
+
+        private fun start(ctx: Context, intent: Intent) {
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(intent) else ctx.startService(intent)
+        }
+    }
+
+    private lateinit var store: ChatStore
+    private var worker: Thread? = null
+
+    @Volatile
+    private var running = false
+
+    override fun onCreate() {
+        super.onCreate()
+        store = ChatStore(this)
+        createChannel()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_SEND -> {
+                val text = intent.getStringExtra(EXTRA_TEXT)?.trim().orEmpty()
+                if (text.isEmpty()) {
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+                startForeground(NOTIF_PROGRESS, progressNotification("بنبعت رسالتك…"))
+                beginRequest(text, null)
+            }
+            ACTION_RESUME -> {
+                val p = store.pending()
+                if (p == null) {
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+                if (System.currentTimeMillis() - p.startedAt > STALE_REQUEST_MS) {
+                    store.append("error", "الطلب ده وقف من زمان، ابعت الرسالة تاني.", "failed")
+                    store.clearPending()
+                    broadcast(null)
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+                startForeground(NOTIF_PROGRESS, progressNotification("بنستكمل الرد…"))
+                beginRequest(p.text, p.eventId)
+            }
+            else -> stopSelf(startId)
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun beginRequest(text: String, eventId: String?) {
+        if (running) return
+        running = true
+        val t = Thread {
+            try {
+                var id = eventId
+                if (id == null) {
+                    notifyProgress("Qwen بيستلم رسالتك…")
+                    id = QwenClient.start(text)
+                    store.setPending(Pending(text, id, System.currentTimeMillis()))
+                }
+                notifyProgress("Qwen بيفكر… (ممكن ياخد لحد ٥ دقايق)")
+                val reply = QwenClient.stream(id) { partial ->
+                    broadcast(partial)
+                }.trim()
+                if (reply.isEmpty()) throw QwenException("وصل رد فاضي من السيرفر")
+                store.append("assistant", reply, "done")
+            } catch (t: Throwable) {
+                store.append("error", t.message ?: "حصل خطأ غير متوقع", "failed")
+            } finally {
+                store.clearPending()
+                running = false
+                broadcast(null)
+                finishUp()
+            }
+        }
+        worker = t
+        t.start()
+    }
+
+    private fun finishUp() {
+        if (!MainActivity.visible) postDoneNotification()
+        stopForeground(true)
+        stopSelf()
+    }
+
+    private fun broadcast(live: String?) {
+        val i = Intent(ACTION_CHAT_UPDATED).setPackage(packageName)
+        if (live != null) i.putExtra(EXTRA_LIVE, live)
+        sendBroadcast(i)
+    }
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT < 26) return
+        val nm = getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            val ch = NotificationChannel(CHANNEL_ID, "محادثة Qwen", NotificationManager.IMPORTANCE_LOW)
+            ch.setShowBadge(false)
+            ch.description = "إشعار بيبان طول ما فيه رد جاي"
+            nm.createNotificationChannel(ch)
+        }
+    }
+
+    private fun contentIntent(): PendingIntent {
+        val open = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        return PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun builder(): Notification.Builder {
+        return if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+    }
+
+    private fun progressNotification(text: String): Notification {
+        return builder()
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle("شات Qwen")
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setProgress(0, 0, true)
+            .setContentIntent(contentIntent())
+            .build()
+    }
+
+    private fun notifyProgress(text: String) {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.notify(NOTIF_PROGRESS, progressNotification(text))
+    }
+
+    private fun postDoneNotification() {
+        val n = builder()
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle("شات Qwen")
+            .setContentText("وصل الرد")
+            .setAutoCancel(true)
+            .setContentIntent(contentIntent())
+            .build()
+        getSystemService(NotificationManager::class.java).notify(NOTIF_DONE, n)
+    }
+
+    override fun onDestroy() {
+        worker?.interrupt()
+        super.onDestroy()
+    }
+}

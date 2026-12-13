@@ -1,0 +1,399 @@
+package com.tefaalexandria.qwenchat
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Bundle
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.BaseAdapter
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.PopupMenu
+import android.widget.TextView
+import android.widget.Toast
+
+class MainActivity : Activity() {
+
+    companion object {
+        @Volatile
+        var visible = false
+    }
+
+    private lateinit var store: ChatStore
+    private lateinit var palette: Palette
+    private var dark = true
+
+    private lateinit var list: ListView
+    private lateinit var adapter: ChatAdapter
+    private lateinit var hint: TextView
+    private lateinit var input: EditText
+    private lateinit var sendButton: TextView
+    private var live: String? = null
+
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            live = intent?.getStringExtra(ChatService.EXTRA_LIVE)
+            refresh()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        store = ChatStore(this)
+        dark = resolveDark()
+        palette = Palette(dark)
+        buildUi()
+        askNotificationPermission()
+        refresh()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        visible = true
+        val filter = IntentFilter(ChatService.ACTION_CHAT_UPDATED)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(receiver, filter)
+        }
+        refresh()
+        if (store.pending() != null) ChatService.ensureRunning(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        visible = false
+        try {
+            unregisterReceiver(receiver)
+        } catch (ignored: Exception) {
+        }
+    }
+
+    private fun resolveDark(): Boolean {
+        return when (store.theme()) {
+            "dark" -> true
+            "light" -> false
+            else -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+        }
+    }
+
+    private fun askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 10)
+        }
+    }
+
+    // ---------------------------------------------------------------- ui
+
+    private fun buildUi() {
+        window.statusBarColor = palette.bg
+        window.navigationBarColor = palette.bg
+        if (Build.VERSION.SDK_INT >= 23) {
+            var flags = window.decorView.systemUiVisibility
+            flags = if (dark) flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
+            else flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            window.decorView.systemUiVisibility = flags
+        }
+
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        root.setBackgroundColor(palette.bg)
+
+        root.addView(header())
+        root.addView(divider())
+
+        val listWrap = FrameLayout(this)
+        list = ListView(this)
+        list.divider = null
+        list.dividerHeight = 0
+        list.setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+        list.clipToPadding = false
+        list.setBackgroundColor(palette.bg)
+        adapter = ChatAdapter()
+        list.adapter = adapter
+        listWrap.addView(
+            list,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+
+        hint = TextView(this)
+        hint.text = "ابعت أول رسالة، والرد هيوصل هنا حتى لو قفلت الشاشة.\nالرد ممكن ياخد من دقيقة لخمس دقايق."
+        hint.setTextColor(palette.textSecondary)
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        hint.gravity = Gravity.CENTER
+        hint.setPadding(dp(32f), 0, dp(32f), 0)
+        hint.visibility = View.GONE
+        listWrap.addView(
+            hint,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+        )
+        root.addView(
+            listWrap,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        )
+
+        root.addView(divider())
+        root.addView(inputBar())
+
+        setContentView(root)
+    }
+
+    private fun header(): View {
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.setBackgroundColor(palette.bg)
+        bar.setPadding(dp(18f), dp(14f), dp(10f), dp(12f))
+
+        val title = TextView(this)
+        title.text = "شات Qwen"
+        title.setTextColor(palette.textPrimary)
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+        title.setTypeface(Typeface.DEFAULT_BOLD)
+        bar.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        val menu = TextView(this)
+        menu.text = "⋮"
+        menu.setTextColor(palette.textSecondary)
+        menu.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+        menu.gravity = Gravity.CENTER
+        menu.setPadding(dp(14f), dp(2f), dp(14f), dp(2f))
+        menu.isClickable = true
+        menu.setOnClickListener { openMenu(it) }
+        bar.addView(menu, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return bar
+    }
+
+    private fun openMenu(anchor: View) {
+        val popup = PopupMenu(this, anchor)
+        popup.menu.add(0, 1, 0, if (dark) "الوضع النهاري" else "الوضع الليلي")
+        popup.menu.add(0, 2, 1, "محادثة جديدة")
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> {
+                    store.setTheme(if (dark) "light" else "dark")
+                    recreate()
+                }
+                2 -> confirmNewChat()
+            }
+            true
+        }
+        popup.show()
+    }
+
+    private fun confirmNewChat() {
+        if (store.pending() != null) {
+            toast("استنى الرد الأول")
+            return
+        }
+        if (store.messages().isEmpty()) return
+        AlertDialog.Builder(this, if (dark) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert)
+            .setMessage("تمسح المحادثة كلها؟")
+            .setNegativeButton("إلغاء", null)
+            .setPositiveButton("امسح") { _, _ ->
+                store.clear()
+                live = null
+                refresh()
+            }
+            .show()
+    }
+
+    private fun divider(): View {
+        val v = View(this)
+        v.setBackgroundColor(palette.divider)
+        v.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f))
+        return v
+    }
+
+    private fun inputBar(): View {
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.gravity = Gravity.BOTTOM
+        bar.setBackgroundColor(palette.bar)
+        bar.setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
+
+        input = EditText(this)
+        input.hint = "اكتب رسالتك…"
+        input.setTextColor(palette.textPrimary)
+        input.setHintTextColor(palette.textSecondary)
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        input.maxLines = 5
+        input.minLines = 1
+        input.gravity = Gravity.CENTER_VERTICAL
+        input.setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
+        input.background = rounded(palette.inputBg, 20f, palette.divider)
+        input.inputType = InputType.TYPE_CLASS_TEXT or
+            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+            InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        input.imeOptions = EditorInfo.IME_ACTION_NONE
+        bar.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        sendButton = TextView(this)
+        sendButton.text = "إرسال"
+        sendButton.setTextColor(0xFFFFFFFF.toInt())
+        sendButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        sendButton.setTypeface(Typeface.DEFAULT_BOLD)
+        sendButton.gravity = Gravity.CENTER
+        sendButton.setPadding(dp(18f), dp(12f), dp(18f), dp(12f))
+        sendButton.background = rounded(palette.bubbleMine, 20f, 0)
+        sendButton.isClickable = true
+        sendButton.setOnClickListener { send() }
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        lp.marginStart = dp(8f)
+        bar.addView(sendButton, lp)
+        return bar
+    }
+
+    private fun send() {
+        val text = input.text.toString().trim()
+        if (text.isEmpty()) return
+        if (store.pending() != null) {
+            toast("في رد لسه في الطريق")
+            return
+        }
+        store.append("user", text, "sent")
+        input.setText("")
+        live = null
+        ChatService.startSend(this, text)
+        refresh()
+    }
+
+    private fun refresh() {
+        val msgs = store.messages()
+        val pending = store.pending() != null
+        if (!pending) live = null
+        adapter.setData(msgs, pending, live)
+        hint.visibility = if (msgs.isEmpty() && !pending) View.VISIBLE else View.GONE
+        sendButton.isEnabled = !pending
+        sendButton.alpha = if (pending) 0.45f else 1f
+        if (adapter.count > 0) {
+            list.post { list.setSelection(adapter.count - 1) }
+        }
+    }
+
+    private fun toast(text: String) {
+        Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun dp(value: Float): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun rounded(color: Int, radiusDp: Float, strokeColor: Int): GradientDrawable {
+        val d = GradientDrawable()
+        d.shape = GradientDrawable.RECTANGLE
+        d.cornerRadius = dp(radiusDp).toFloat()
+        d.setColor(color)
+        if (strokeColor != 0) d.setStroke(dp(1f).coerceAtLeast(1), strokeColor)
+        return d
+    }
+
+    // ------------------------------------------------------------- adapter
+
+    private inner class ChatAdapter : BaseAdapter() {
+
+        private val items = ArrayList<Message>()
+        private var pending = false
+        private var liveText: String? = null
+
+        fun setData(data: List<Message>, isPending: Boolean, live: String?) {
+            items.clear()
+            items.addAll(data)
+            pending = isPending
+            liveText = live
+            notifyDataSetChanged()
+        }
+
+        override fun getCount(): Int = items.size + if (pending) 1 else 0
+
+        override fun getItem(position: Int): Any? = if (position < items.size) items[position] else null
+
+        override fun getItemId(position: Int): Long = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val row = LinearLayout(this@MainActivity)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.setPadding(dp(2f), dp(3f), dp(2f), dp(3f))
+
+            val typing = pending && position >= items.size
+            val msg = if (typing) null else items[position]
+            val mine = msg != null && msg.role == "user"
+            val failed = msg != null && msg.role == "error"
+
+            val body = when {
+                typing -> if (!liveText.isNullOrBlank()) liveText!! else "…"
+                else -> msg!!.text
+            }
+
+            val bubble = TextView(this@MainActivity)
+            bubble.text = body
+            bubble.setTextColor(
+                when {
+                    mine -> palette.textOnMine
+                    failed -> palette.error
+                    else -> palette.textPrimary
+                }
+            )
+            bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            bubble.setLineSpacing(dp(3f).toFloat(), 1f)
+            bubble.setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
+            bubble.maxWidth = (resources.displayMetrics.widthPixels * 0.82f).toInt()
+            bubble.textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+            bubble.background = if (failed) {
+                rounded(palette.bubbleOther, 14f, palette.error)
+            } else if (mine) {
+                rounded(palette.bubbleMine, 18f, 0)
+            } else {
+                rounded(palette.bubbleOther, 18f, 0)
+            }
+            if (typing) bubble.setTextColor(palette.textSecondary)
+
+            if (!typing && msg != null) {
+                bubble.setOnLongClickListener {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("Qwen", msg.text))
+                    toast("اتنسخ")
+                    true
+                }
+            }
+
+            row.gravity = if (mine) Gravity.END else Gravity.START
+            row.addView(bubble, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            return row
+        }
+    }
+}
+
+/** Colours for the two themes. */
+class Palette(val dark: Boolean) {
+    val bg: Int = if (dark) 0xFF0E1116.toInt() else 0xFFF6F7F9.toInt()
+    val bar: Int = if (dark) 0xFF12171D.toInt() else 0xFFFFFFFF.toInt()
+    val bubbleMine: Int = 0xFF2563EB.toInt()
+    val bubbleOther: Int = if (dark) 0xFF1D242C.toInt() else 0xFFFFFFFF.toInt()
+    val textPrimary: Int = if (dark) 0xFFECEDEE.toInt() else 0xFF11181C.toInt()
+    val textOnMine: Int = 0xFFFFFFFF.toInt()
+    val textSecondary: Int = if (dark) 0xFF9BA1A6.toInt() else 0xFF6B7280.toInt()
+    val divider: Int = if (dark) 0xFF232A32.toInt() else 0xFFE3E6EA.toInt()
+    val inputBg: Int = if (dark) 0xFF1D242C.toInt() else 0xFFFFFFFF.toInt()
+    val error: Int = if (dark) 0xFFFF8A80.toInt() else 0xFFB3261E.toInt()
+}
