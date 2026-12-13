@@ -44,10 +44,7 @@ class MainActivity : Activity() {
     private lateinit var hint: TextView
     private lateinit var input: EditText
     private lateinit var sendButton: TextView
-    private var jumpButton: TextView? = null
     private var live: String? = null
-    /** true while the app may follow new messages; a manual drag turns it off. */
-    private var autoFollow = true
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -142,56 +139,6 @@ class MainActivity : Activity() {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
 
-        // Everything about the jump button lives in one guarded block: a failure here must
-        // never stop the chat from opening.
-        try {
-            // A real drag from the person means "let me read": stop following new messages.
-            // Nothing here measures pixels, so there is nothing to divide by or index into.
-            try {
-                list.setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
-                    override fun onScrollStateChanged(view: android.widget.AbsListView?, scrollState: Int) {
-                        try {
-                            if (scrollState == android.widget.AbsListView.OnScrollListener.SCROLL_STATE_TOUCH_SCROLL) {
-                                autoFollow = false
-                                jumpButton?.visibility = View.VISIBLE
-                            }
-                        } catch (ignored: Throwable) {
-                        }
-                    }
-
-                    override fun onScroll(
-                        view: android.widget.AbsListView?,
-                        firstVisibleItem: Int,
-                        visibleItemCount: Int,
-                        totalItemCount: Int
-                    ) {
-                    }
-                })
-            } catch (ignored: Throwable) {
-            }
-
-            val jump = TextView(this)
-            jump.text = "نزل لآخر الشات"
-            jump.setTextColor(palette.textPrimary)
-            jump.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            jump.setTypeface(Typeface.DEFAULT_BOLD)
-            jump.setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
-            jump.background = rounded(palette.bar, 18f, palette.divider)
-            jump.isClickable = true
-            jump.visibility = View.GONE
-            jump.setOnClickListener { jumpToBottom() }
-            jumpButton = jump
-            val jumpParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            )
-            jumpParams.bottomMargin = dp(12f)
-            listWrap.addView(jump, jumpParams)
-        } catch (t: Throwable) {
-            jumpButton = null
-        }
-
         hint = TextView(this)
         hint.text = "ابعت أول رسالة، والرد هيوصل هنا حتى لو قفلت الشاشة.\nالرد ممكن ياخد من دقيقة لخمس دقايق."
         hint.setTextColor(palette.textSecondary)
@@ -263,8 +210,8 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Keeps the last crash on the device so a startup failure can be read from the app itself
-     * instead of guessed at. The system handler still runs afterwards.
+     * Keeps the last crash on the device so a failure can be read from the app itself instead
+     * of guessed at. The system handler still runs afterwards, so the app still closes.
      */
     private fun installCrashHandler() {
         try {
@@ -273,8 +220,8 @@ class MainActivity : Activity() {
                 try {
                     val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
                         .format(java.util.Date())
-                    val text = stamp + "\n" + android.util.Log.getStackTraceString(error)
-                    java.io.File(filesDir, "last_crash.txt").writeText(text)
+                    java.io.File(filesDir, "last_crash.txt")
+                        .writeText(stamp + "\n" + android.util.Log.getStackTraceString(error))
                 } catch (ignored: Throwable) {
                 }
                 previous?.uncaughtException(thread, error)
@@ -469,7 +416,6 @@ class MainActivity : Activity() {
         store.append("user", text, "sent")
         input.setText("")
         live = null
-        autoFollow = true
         ChatService.startSend(this, text)
         refresh()
     }
@@ -495,24 +441,9 @@ class MainActivity : Activity() {
         sendButton.text = if (pending) "إيقاف" else "إرسال"
         sendButton.isEnabled = true
         sendButton.alpha = 1f
-        if (adapter.count > 0 && autoFollow) {
-            list.post {
-                try {
-                    if (autoFollow) list.setSelection(adapter.count - 1)
-                } catch (ignored: Throwable) {
-                }
-            }
+        if (adapter.count > 0) {
+            list.post { list.setSelection(adapter.count - 1) }
         }
-        jumpButton?.visibility = if (autoFollow || adapter.count == 0) View.GONE else View.VISIBLE
-    }
-
-    private fun jumpToBottom() {
-        autoFollow = true
-        try {
-            if (adapter.count > 0) list.setSelection(adapter.count - 1)
-        } catch (ignored: Throwable) {
-        }
-        jumpButton?.visibility = View.GONE
     }
 
     private fun previousUserText(position: Int): String? {
