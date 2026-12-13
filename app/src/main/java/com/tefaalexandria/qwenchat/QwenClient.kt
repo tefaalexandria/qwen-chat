@@ -5,12 +5,16 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Error raised while talking to the model server. */
-class QwenException(message: String) : Exception(message)
+/**
+ * Error raised while talking to the model server. [message] is written for the person using
+ * the app (plain Arabic, no status codes); [technical] keeps the detail for logs only.
+ */
+class QwenException(message: String, val technical: String? = null, val httpStatus: Int = 0) :
+    Exception(message)
 
 /**
  * Minimal client for the Gradio API of the Qwen Space.
- * Start a request with POST /gradio_api/call/chat, then read the answer from the
+ * Start a request with POST /gradio_api/call/v2/chat, then read the answer from the
  * server-sent event stream at /gradio_api/call/chat/<event_id>.
  *
  * Deliberately free of Android APIs so it can be exercised on a plain JVM.
@@ -26,24 +30,32 @@ object QwenClient {
     const val SILENCE_LIMIT_MS = 300_000L
     private const val USER_AGENT = "QwenChat-Android/1.0"
 
+    // What the person sees. No status codes, no stack traces.
+    const val MSG_SERVER_DOWN = "السيرفر مش بيرد دلوقتي، جرّب بعد شوية."
+    const val MSG_NO_NETWORK = "مفيش اتصال بالإنترنت. اتّأكد من الشبكة وجرّب تاني."
+    const val MSG_TIMEOUT = "السيرفر سكت أكتر من ٥ دقايق، جرّب تاني."
+    const val MSG_CUT = "انقطع الاتصال قبل ما يوصل الرد، جرّب تاني."
+    const val MSG_EMPTY = "وصل رد فاضي من السيرفر، جرّب تاني."
+
     /**
      * Sends [text] and returns the server's event id.
-     * Tries the documented named-parameter endpoint first, then the positional one.
+     * Tries the documented named-parameter endpoint first, then the older positional one.
      */
     fun start(text: String): String {
         val escaped = escapeJson(text)
-        val named = try {
-            postEventId(CALL_PATH_V2, "{\"message\":\"" + escaped + "\"}")
-        } catch (e: Exception) {
-            null
+        try {
+            return postEventId(CALL_PATH_V2, "{\"message\":\"" + escaped + "\"}")
+        } catch (e: QwenException) {
+            // only a refused endpoint is worth retrying on the old path
+            if (e.httpStatus == 0) throw e
         }
-        if (named != null) return named
         return postEventId(CALL_PATH, "{\"data\":[\"" + escaped + "\"]}")
     }
 
     private fun postEventId(path: String, body: String): String {
-        val conn = URL(BASE_URL + path).openConnection() as HttpURLConnection
+        var conn: HttpURLConnection? = null
         try {
+            conn = URL(BASE_URL + path).openConnection() as HttpURLConnection
             conn.requestMethod = "POST"
             conn.connectTimeout = CONNECT_TIMEOUT_MS
             conn.readTimeout = START_READ_TIMEOUT_MS
@@ -58,16 +70,20 @@ object QwenClient {
             val code = conn.responseCode
             val raw = readAll(if (code in 200..299) conn.inputStream else conn.errorStream)
             if (code !in 200..299) {
-                throw QwenException("تعذر إرسال الرسالة للسيرفر (HTTP " + code + ")")
+                throw QwenException(MSG_SERVER_DOWN, "HTTP " + code + " " + raw.take(200), code)
             }
             val match = Regex("\"event_id\"\\s*:\\s*\"([^\"]+)\"").find(raw)
             val eventId = match?.groupValues?.get(1)
             if (eventId.isNullOrBlank()) {
-                throw QwenException("السيرفر ما رجعش معرّف الطلب")
+                throw QwenException(MSG_SERVER_DOWN, "no event_id in: " + raw.take(200))
             }
             return eventId
+        } catch (e: QwenException) {
+            throw e
+        } catch (e: Exception) {
+            throw QwenException(MSG_NO_NETWORK, e.toString())
         } finally {
-            conn.disconnect()
+            conn?.disconnect()
         }
     }
 
@@ -116,7 +132,7 @@ object QwenClient {
                     val payload = data.toString().trim()
                     when (eventName) {
                         "complete" -> if (result == null) result = firstString(payload)
-                        "error" -> errorText = firstString(payload).ifBlank { payload }
+                        "error" -> errorText = payload
                         "generating" -> {
                             val partial = firstString(payload)
                             if (partial.isNotBlank()) onPartial(partial)
@@ -135,20 +151,15 @@ object QwenClient {
             reader.close()
 
             if (result == null && errorText == null) {
-                throw QwenException(
-                    if (timedOut) "سكت السيرفر أكتر من ٥ دقايق، جرّب تاني"
-                    else "انقطع الاتصال قبل ما يوصل الرد"
-                )
+                throw QwenException(if (timedOut) MSG_TIMEOUT else MSG_CUT)
             }
-            if (result == null) throw QwenException(errorText ?: "السيرفر رجع خطأ")
+            // the server reports its own failures as an error event; keep its words out of the UI
+            if (result == null) throw QwenException(MSG_SERVER_DOWN, errorText)
             return stripSpeedFooter(result!!)
         } catch (e: QwenException) {
             throw e
         } catch (e: Exception) {
-            throw QwenException(
-                if (timedOut) "سكت السيرفر أكتر من ٥ دقايق، جرّب تاني"
-                else "مشكلة في الاتصال: " + (e.message ?: e.javaClass.simpleName)
-            )
+            throw QwenException(if (timedOut) MSG_TIMEOUT else MSG_CUT, e.toString())
         } finally {
             watchdog?.interrupt()
             conn.disconnect()
@@ -194,8 +205,7 @@ object QwenClient {
                                 'f' -> sb.append('\u000C')
                                 'u' -> {
                                     if (i + 5 < s.length) {
-                                        val hex = s.substring(i + 2, i + 6)
-                                        val code = hex.toIntOrNull(16)
+                                        val code = s.substring(i + 2, i + 6).toIntOrNull(16)
                                         if (code != null) sb.append(code.toChar())
                                         i += 4
                                     }

@@ -109,7 +109,13 @@ class ChatService : Service() {
                 if (reply.isEmpty()) throw QwenException("وصل رد فاضي من السيرفر")
                 store.append("assistant", reply, "done")
             } catch (t: Throwable) {
-                store.append("error", t.message ?: "حصل خطأ غير متوقع", "failed")
+                // Only plain Arabic reaches the screen; the technical detail stays in the log.
+                val friendly = if (t is QwenException) {
+                    t.message ?: QwenClient.MSG_SERVER_DOWN
+                } else {
+                    "حصلت مشكلة غير متوقعة، جرّب تاني."
+                }
+                store.append("error", friendly, "failed")
             } finally {
                 store.clearPending()
                 running = false

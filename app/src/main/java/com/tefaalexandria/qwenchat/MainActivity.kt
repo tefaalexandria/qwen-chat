@@ -280,6 +280,18 @@ class MainActivity : Activity() {
         refresh()
     }
 
+    /** Sends [text] again, used when the person taps an error bubble. */
+    private fun resend(text: String) {
+        if (store.pending() != null) {
+            toast("في رد لسه في الطريق")
+            return
+        }
+        store.append("user", text, "sent")
+        live = null
+        ChatService.startSend(this, text)
+        refresh()
+    }
+
     private fun refresh() {
         val msgs = store.messages()
         val pending = store.pending() != null
@@ -291,6 +303,16 @@ class MainActivity : Activity() {
         if (adapter.count > 0) {
             list.post { list.setSelection(adapter.count - 1) }
         }
+    }
+
+    private fun previousUserText(position: Int): String? {
+        var i = position - 1
+        while (i >= 0) {
+            val m = adapter.itemAt(i)
+            if (m != null && m.role == "user") return m.text
+            i--
+        }
+        return null
     }
 
     private fun toast(text: String) {
@@ -330,6 +352,9 @@ class MainActivity : Activity() {
 
         override fun getItemId(position: Int): Long = position.toLong()
 
+        fun itemAt(position: Int): Message? =
+            if (position >= 0 && position < items.size) items[position] else null
+
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
             val row = LinearLayout(this@MainActivity)
             row.orientation = LinearLayout.HORIZONTAL
@@ -346,7 +371,19 @@ class MainActivity : Activity() {
             }
 
             val bubble = TextView(this@MainActivity)
-            bubble.text = body
+            bubble.text = if (failed) {
+                val span = android.text.SpannableStringBuilder(body)
+                val hint = "\n\nاضغط على الرسالة عشان تبعتها تاني"
+                span.append(hint)
+                span.setSpan(
+                    android.text.style.RelativeSizeSpan(0.82f),
+                    body.length, span.length,
+                    android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                span
+            } else {
+                body
+            }
             bubble.setTextColor(
                 when {
                     mine -> palette.textOnMine
@@ -367,6 +404,13 @@ class MainActivity : Activity() {
                 rounded(palette.bubbleOther, 18f, 0)
             }
             if (typing) bubble.setTextColor(palette.textSecondary)
+
+            if (failed) {
+                bubble.setOnClickListener {
+                    val previous = previousUserText(position)
+                    if (previous != null) resend(previous) else toast("ابعت الرسالة تاني من تحت")
+                }
+            }
 
             if (!typing && msg != null) {
                 bubble.setOnLongClickListener {
