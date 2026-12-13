@@ -96,7 +96,10 @@ class ChatService : Service() {
                 var id = eventId
                 if (id == null) {
                     notifyProgress("Qwen بيستلم رسالتك…")
-                    id = QwenClient.start(text)
+                    // The Space's API has no history parameter, so the conversation we keep on
+                    // the device is folded into the message: the model sees the last ~5000
+                    // characters of the chat before the new line.
+                    id = QwenClient.start(buildPrompt(store.messages(), text))
                     store.setPending(Pending(text, id, System.currentTimeMillis()))
                 }
                 notifyProgress("Qwen بيفكر… (ممكن ياخد لحد ٥ دقايق)")
@@ -116,6 +119,42 @@ class ChatService : Service() {
         }
         worker = t
         t.start()
+    }
+
+    /**
+     * Puts the recent conversation in front of [newText] so the model keeps the thread.
+     * Older turns are dropped first; the newest turns always survive.
+     */
+    fun buildPrompt(history: List<Message>, newText: String, budget: Int = 5000): String {
+        val turns = ArrayList<Message>()
+        for (m in history) {
+            if (m.role == "user" || m.role == "assistant") turns.add(m)
+        }
+        // the message we are sending is already saved, so drop it from the context
+        if (turns.isNotEmpty() && turns[turns.size - 1].role == "user" &&
+            turns[turns.size - 1].text.trim() == newText.trim()
+        ) {
+            turns.removeAt(turns.size - 1)
+        }
+        if (turns.isEmpty()) return newText
+
+        val lines = ArrayList<String>()
+        var used = 0
+        var i = turns.size - 1
+        while (i >= 0) {
+            val m = turns[i]
+            val line = (if (m.role == "user") "المستخدم: " else "Qwen: ") + m.text.trim() + "\n"
+            if (lines.isNotEmpty() && used + line.length > budget) break
+            lines.add(0, line)
+            used += line.length
+            i--
+        }
+        val sb = StringBuilder()
+        sb.append("[سياق المحادثة السابقة]\n")
+        for (line in lines) sb.append(line)
+        sb.append("[نهاية السياق]\n\n")
+        sb.append("المستخدم: ").append(newText.trim()).append("\nQwen:")
+        return sb.toString()
     }
 
     private fun finishUp() {

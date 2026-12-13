@@ -141,7 +141,7 @@ object QwenClient {
                 )
             }
             if (result == null) throw QwenException(errorText ?: "السيرفر رجع خطأ")
-            return result!!
+            return stripSpeedFooter(result!!)
         } catch (e: QwenException) {
             throw e
         } catch (e: Exception) {
@@ -154,6 +154,13 @@ object QwenClient {
             conn.disconnect()
         }
     }
+
+    /**
+     * The Space appends a speed footer (`---\n*⚡ 12 tokens · 3.1 s · 3.9 tok/s*`) to every
+     * answer. The web page hides it, so the app hides it too.
+     */
+    fun stripSpeedFooter(text: String): String =
+        text.replace(Regex("\\n\\n---\\n\\*⚡.*\\*\\s*$", RegexOption.DOT_MATCHES_ALL), "").trimEnd()
 
     private fun readAll(stream: java.io.InputStream?): String {
         if (stream == null) return ""

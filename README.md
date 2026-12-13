@@ -36,6 +36,12 @@ app/src/main/java/com/tefaalexandria/qwenchat/
    السيرفر بيبعت `event: heartbeat` كل ١٥ ثانية، والرد بييجي في `event: complete`.
    مفيش read timeout؛ فيه بدل منه حارس صمت: لو السيرفر سكت ٥ دقايق الطلب بيتقفل بخطأ واضح.
 
+## الذاكرة والسياق
+
+الـAPI بتاع الـSpace بياخد باراميتر واحد بس (`message`) ومفيهوش `history`، فالتطبيق بيبني
+الرسالة بنفسه: آخر ~٥٠٠٠ حرف من المحادثة (المستخدم / Qwen) + الرسالة الجديدة، والأقدم بيتقصّر
+الأول. الرد بيرجع بسطر سرعة في آخره (`---` و`⚡ tokens/s`) والتطبيق بيشيله.
+
 ## البناء
 
 محتاج Android SDK (build-tools 34، platform 34) و JDK 17 و Kotlin compiler.
