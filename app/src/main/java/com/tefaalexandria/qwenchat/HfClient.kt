@@ -249,7 +249,12 @@ object HfClient {
     }
 
     /** Turns the saved conversation into request messages. */
-    fun buildMessages(history: List<Message>, newText: String, budget: Int = 12000): List<Turn> {
+    fun buildMessages(
+        history: List<Message>,
+        newText: String,
+        budget: Int = 12000,
+        instructions: String = ""
+    ): List<Turn> {
         val turns = ArrayList<Turn>()
         for (m in history) {
             if (m.role == "user" || m.role == "assistant") {
@@ -273,6 +278,7 @@ object HfClient {
             i--
         }
         kept.add(Turn("user", newText.trim()))
+        if (instructions.isNotBlank()) kept.add(0, Turn("system", instructions.trim()))
         return kept
     }
 

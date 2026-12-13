@@ -115,7 +115,11 @@ class ChatService : Service() {
                         val answer = HfClient.chat(
                             token,
                             HfClient.DEFAULT_MODEL,
-                            HfClient.buildMessages(store.messages(), text)
+                            HfClient.buildMessages(
+                                store.messages(),
+                                text,
+                                instructions = store.instructions()
+                            )
                         ) { partial -> broadcast(partial) }
                         store.append(
                             "assistant",
@@ -144,7 +148,13 @@ class ChatService : Service() {
                     // The Space's API has no history parameter, so the conversation we keep on
                     // the device is folded into the message: the model sees the last ~5000
                     // characters of the chat before the new line.
-                    id = QwenClient.start(buildPrompt(store.messages(), text))
+                    id = QwenClient.start(
+                        buildPrompt(
+                            store.messages(),
+                            text,
+                            instructions = store.instructions()
+                        )
+                    )
                     store.setPending(Pending(text, id, System.currentTimeMillis()))
                 }
                 notifyProgress("Qwen بيفكر… (ممكن ياخد وقت لو السيرفر مزحوم)")
@@ -183,7 +193,12 @@ class ChatService : Service() {
      * Puts the recent conversation in front of [newText] so the model keeps the thread.
      * Older turns are dropped first; the newest turns always survive.
      */
-    fun buildPrompt(history: List<Message>, newText: String, budget: Int = 5000): String {
+    fun buildPrompt(
+        history: List<Message>,
+        newText: String,
+        budget: Int = 5000,
+        instructions: String = ""
+    ): String {
         val turns = ArrayList<Message>()
         for (m in history) {
             if (m.role == "user" || m.role == "assistant") turns.add(m)
@@ -194,7 +209,7 @@ class ChatService : Service() {
         ) {
             turns.removeAt(turns.size - 1)
         }
-        if (turns.isEmpty()) return newText
+        if (turns.isEmpty()) return withInstructions(instructions, newText)
 
         val lines = ArrayList<String>()
         var used = 0
@@ -208,12 +223,20 @@ class ChatService : Service() {
             i--
         }
         val sb = StringBuilder()
+        if (instructions.isNotBlank()) {
+            sb.append("[تعليمات دائمة]\n").append(instructions.trim()).append("\n\n")
+        }
         sb.append("[سياق المحادثة السابقة]\n")
         for (line in lines) sb.append(line)
         sb.append("[نهاية السياق]\n\n")
         sb.append("المستخدم: ").append(newText.trim()).append("\nQwen:")
         return sb.toString()
     }
+
+    /** Standing instructions in front of a plain message. */
+    private fun withInstructions(instructions: String, text: String): String =
+        if (instructions.isBlank()) text
+        else "[تعليمات دائمة]\n" + instructions.trim() + "\n\n" + text
 
     private fun finishUp() {
         if (!MainActivity.visible) postDoneNotification()

@@ -102,6 +102,13 @@ class ChatStore(private val kv: KeyValueStore) {
         kv.remove(KEY_PENDING)
     }
 
+    /** Standing instructions the person wants in front of every message. */
+    fun instructions(): String = kv.get(KEY_INSTRUCTIONS) ?: ""
+
+    fun setInstructions(value: String) {
+        if (value.isBlank()) kv.remove(KEY_INSTRUCTIONS) else kv.put(KEY_INSTRUCTIONS, value)
+    }
+
     /** "system", "dark" or "light". */
     fun theme(): String = kv.get(KEY_THEME) ?: "system"
 
@@ -122,6 +129,7 @@ class ChatStore(private val kv: KeyValueStore) {
         private const val KEY_HISTORY = "history"
         private const val KEY_PENDING = "pending"
         private const val KEY_THEME = "theme"
+        private const val KEY_INSTRUCTIONS = "instructions"
         const val MAX_MESSAGES = 500
     }
 }
