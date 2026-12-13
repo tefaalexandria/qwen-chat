@@ -44,12 +44,12 @@ object QwenClient {
     fun start(text: String): String {
         val escaped = escapeJson(text)
         try {
-            return postEventId(CALL_PATH_V2, "{\"message\":\"" + escaped + "\"}")
+            return postEventId(CALL_PATH, "{\"data\":[\"" + escaped + "\"]}")
         } catch (e: QwenException) {
-            // only a refused endpoint is worth retrying on the old path
+            // only a refused endpoint is worth retrying on the other path
             if (e.httpStatus == 0) throw e
         }
-        return postEventId(CALL_PATH, "{\"data\":[\"" + escaped + "\"]}")
+        return postEventId(CALL_PATH_V2, "{\"message\":\"" + escaped + "\"}")
     }
 
     private fun postEventId(path: String, body: String): String {

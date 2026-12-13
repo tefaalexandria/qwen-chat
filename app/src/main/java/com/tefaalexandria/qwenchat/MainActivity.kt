@@ -234,6 +234,41 @@ class MainActivity : Activity() {
         note.setPadding(dp(4f), dp(8f), dp(4f), 0)
         box.addView(note)
 
+        val testButton = TextView(this)
+        testButton.text = "اختبر المفتاح"
+        testButton.setTextColor(palette.bubbleMine)
+        testButton.textSize = 14f
+        testButton.setPadding(dp(4f), dp(14f), dp(4f), dp(2f))
+        testButton.isClickable = true
+        testButton.setOnClickListener {
+            val value = field.text.toString().trim()
+            if (value.isEmpty()) {
+                toast("اكتب المفتاح الأول")
+                return@setOnClickListener
+            }
+            testButton.text = "بجرّب…"
+            Thread {
+                val result = try {
+                    "المفتاح شغال ✓\nرد الموديل: " + HfClient.probe(value).take(80)
+                } catch (e: Exception) {
+                    "المفتاح ما اشتغلش ✗\n" + (e.message ?: "خطأ غير معروف")
+                }
+                runOnUiThread {
+                    testButton.text = "اختبر المفتاح"
+                    AlertDialog.Builder(
+                        this,
+                        if (dark) android.R.style.Theme_Material_Dialog_Alert
+                        else android.R.style.Theme_Material_Light_Dialog_Alert
+                    )
+                        .setTitle("نتيجة الاختبار")
+                        .setMessage(result)
+                        .setPositiveButton("تمام", null)
+                        .show()
+                }
+            }.start()
+        }
+        box.addView(testButton)
+
         AlertDialog.Builder(
             this,
             if (dark) android.R.style.Theme_Material_Dialog_Alert

@@ -91,19 +91,35 @@ class ChatService : Service() {
     private fun beginRequest(text: String, eventId: String?) {
         if (running) return
         running = true
+        store.setPending(Pending(text, eventId, System.currentTimeMillis()))
         val t = Thread {
             try {
                 val token = SecretStore(applicationContext).token()
                 if (!token.isNullOrBlank()) {
                     // With the person's own API key the whole conversation travels as messages.
-                    notifyProgress("Qwen بيفكر…")
-                    val reply = HfClient.chat(
-                        token,
-                        HfClient.DEFAULT_MODEL,
-                        HfClient.buildMessages(store.messages(), text)
-                    ) { partial -> broadcast(partial) }
-                    store.append("assistant", reply, "done")
-                    return@Thread
+                    try {
+                        notifyProgress("Qwen بيفكر…")
+                        val reply = HfClient.chat(
+                            token,
+                            HfClient.DEFAULT_MODEL,
+                            HfClient.buildMessages(store.messages(), text)
+                        ) { partial -> broadcast(partial) }
+                        store.append("assistant", reply, "done")
+                        return@Thread
+                    } catch (e: Throwable) {
+                        // say exactly what the router refused, then keep going on the free path
+                        val reason = if (e is QwenException) {
+                            e.message ?: "خطأ غير معروف"
+                        } else {
+                            "خطأ غير متوقع: " + (e.message ?: e.javaClass.simpleName)
+                        }
+                        store.append(
+                            "error",
+                            "مفتاح الـAPI ما اشتغلش:\n" + reason + "\nجرّبت المسار المجاني بدلًا منه.",
+                            "failed"
+                        )
+                        broadcast(null)
+                    }
                 }
                 var id = eventId
                 if (id == null) {

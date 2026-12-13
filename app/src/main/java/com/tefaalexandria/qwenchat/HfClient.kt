@@ -76,12 +76,14 @@ object HfClient {
             val code = conn.responseCode
             if (code !in 200..299) {
                 val raw = readAll(conn.errorStream)
-                throw when (code) {
-                    401, 403 -> QwenException(MSG_KEY_INVALID, "HTTP " + code + " " + raw.take(200), code)
-                    404 -> QwenException(MSG_MODEL, "HTTP 404 " + raw.take(200), code)
-                    429 -> QwenException(MSG_LIMIT, "HTTP 429 " + raw.take(200), code)
-                    else -> QwenException(QwenClient.MSG_SERVER_DOWN, "HTTP " + code + " " + raw.take(200), code)
+                val detail = describe(code, raw)
+                val message = when (code) {
+                    401, 403 -> MSG_KEY_INVALID + "\n" + detail
+                    404 -> MSG_MODEL + "\n" + detail
+                    429 -> MSG_LIMIT + "\n" + detail
+                    else -> "هاجينج فيس رفض الطلب.\n" + detail
                 }
+                throw QwenException(message, detail, code)
             }
 
             val contentType = conn.contentType ?: ""
@@ -100,6 +102,44 @@ object HfClient {
             throw e
         } catch (e: Exception) {
             throw QwenException(QwenClient.MSG_NO_NETWORK, e.toString())
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    /** "HTTP 403: ..." plus a short excerpt of the server's own words, never the key. */
+    fun describe(code: Int, body: String): String {
+        val clean = body.replace(Regex("\\s+"), " ").trim().take(200)
+        return if (clean.isEmpty()) "HTTP " + code else "HTTP " + code + ": " + clean
+    }
+
+    /** One tiny request used by the "test the key" button. */
+    fun probe(token: String): String {
+        if (token.isBlank()) throw QwenException(MSG_KEY_MISSING)
+        val body = buildBody(DEFAULT_MODEL, listOf(Turn("user", "قل تم")), stream = false)
+        var conn: HttpURLConnection? = null
+        try {
+            conn = URL(ENDPOINT).openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.connectTimeout = CONNECT_TIMEOUT_MS
+            conn.readTimeout = 60_000
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.setRequestProperty("Authorization", "Bearer " + token)
+            conn.setRequestProperty("User-Agent", USER_AGENT)
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val raw = readAll(conn.errorStream)
+                throw QwenException(describe(code, raw), describe(code, raw), code)
+            }
+            val answer = extractContent(readAll(conn.inputStream))
+            if (answer.isBlank()) throw QwenException("رد فارغ — المفتاح مقبول بس الرد جه فاضي.")
+            return answer
+        } catch (e: QwenException) {
+            throw e
+        } catch (e: Exception) {
+            throw QwenException("مشكلة اتصال: " + (e.message ?: e.javaClass.simpleName), e.toString())
         } finally {
             conn?.disconnect()
         }
