@@ -19,6 +19,7 @@ class ChatService : Service() {
     companion object {
         const val ACTION_SEND = "com.tefaalexandria.qwenchat.action.SEND"
         const val ACTION_RESUME = "com.tefaalexandria.qwenchat.action.RESUME"
+        const val ACTION_CANCEL = "com.tefaalexandria.qwenchat.action.CANCEL"
         const val EXTRA_TEXT = "extra_text"
         const val ACTION_CHAT_UPDATED = "com.tefaalexandria.qwenchat.CHAT_UPDATED"
         const val EXTRA_LIVE = "extra_live"
@@ -30,6 +31,11 @@ class ChatService : Service() {
 
         fun startSend(ctx: Context, text: String) {
             start(ctx, Intent(ctx, ChatService::class.java).setAction(ACTION_SEND).putExtra(EXTRA_TEXT, text))
+        }
+
+        /** Stops waiting and keeps whatever text already arrived. */
+        fun cancel(ctx: Context) {
+            ctx.startService(Intent(ctx, ChatService::class.java).setAction(ACTION_CANCEL))
         }
 
         /** Called when the app comes back and a request is still marked as waiting. */
@@ -47,6 +53,9 @@ class ChatService : Service() {
 
     @Volatile
     private var running = false
+
+    @Volatile
+    private var cancelRequested = false
 
     override fun onCreate() {
         super.onCreate()
@@ -82,6 +91,10 @@ class ChatService : Service() {
                 }
                 startForeground(NOTIF_PROGRESS, progressNotification("بنستكمل الرد…"))
                 beginRequest(p.text, p.eventId)
+            }
+            ACTION_CANCEL -> {
+                cancelRequested = true
+                return START_NOT_STICKY
             }
             else -> stopSelf(startId)
         }
@@ -130,18 +143,23 @@ class ChatService : Service() {
                     id = QwenClient.start(buildPrompt(store.messages(), text))
                     store.setPending(Pending(text, id, System.currentTimeMillis()))
                 }
-                notifyProgress("Qwen بيفكر… (ممكن ياخد لحد ٥ دقايق)")
-                val reply = QwenClient.stream(id) { partial ->
-                    broadcast(partial)
-                }.trim()
-                if (reply.isEmpty()) throw QwenException(QwenClient.MSG_EMPTY)
-                store.append("assistant", reply, "done")
+                notifyProgress("Qwen بيفكر… (ممكن ياخد وقت لو السيرفر مزحوم)")
+                cancelRequested = false
+                val answer = QwenClient.streamAnswer(
+                    id,
+                    { partial -> broadcast(partial) },
+                    { cancelRequested }
+                )
+                val cleaned = answer.text.trim()
+                if (cleaned.isEmpty()) throw QwenException(QwenClient.MSG_EMPTY)
+                // an unfinished answer is kept and marked so the person can ask to continue
+                store.append("assistant", cleaned, if (answer.complete) "done" else "partial")
             } catch (t: Throwable) {
                 // Only plain Arabic reaches the screen; the technical detail stays in the log.
-                val friendly = if (t is QwenException) {
-                    t.message ?: QwenClient.MSG_SERVER_DOWN
-                } else {
-                    "حصلت مشكلة غير متوقعة، جرّب تاني."
+                val friendly = when {
+                    cancelRequested -> "اتلغى الطلب، ومفيش رد وصل."
+                    t is QwenException -> t.message ?: QwenClient.MSG_SERVER_DOWN
+                    else -> "حصلت مشكلة غير متوقعة، جرّب تاني."
                 }
                 store.append("error", friendly, "failed")
             } finally {

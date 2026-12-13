@@ -125,6 +125,40 @@ fun main() {
         QwenClient.MSG_EMPTY
     )
 
+    // 15. a stream that stops after sending text keeps that text and marks it unfinished
+    val cut = sse(
+        ev("event: generating", "data: [\"نص وصل جزئيًا\", null]"),
+        ev("event: heartbeat", "data: null")
+    )
+    val answer = QwenClient.parseStreamAnswer(BufferedReader(StringReader(cut)))
+    check("partial answer kept", answer.text == "نص وصل جزئيًا", "got: " + answer.text)
+    check("partial answer marked unfinished", !answer.complete)
+
+    // 16. an error after some text keeps the text too
+    try {
+        QwenClient.parseStreamAnswer(
+            BufferedReader(
+                StringReader(
+                    sse(
+                        ev("event: generating", "data: [\"نص\", null]"),
+                        ev("event: error", "data: \"boom\"")
+                    )
+                )
+            )
+        )
+        check("error keeps partial", false, "no exception")
+    } catch (e: QwenException) {
+        check("error keeps partial", e.keepPartial == "نص", "got: " + e.keepPartial)
+    }
+
+    // 17. the crowded-server wording is not a failure message
+    check(
+        "silence message is about crowding",
+        QwenClient.MSG_TIMEOUT.contains("مزحوم"),
+        QwenClient.MSG_TIMEOUT
+    )
+    check("silence window is 15 minutes", QwenClient.SILENCE_LIMIT_MS == 900_000L)
+
     println(if (failures == 0) "ALL SSE TESTS PASSED" else failures.toString() + " FAILURES")
     if (failures != 0) System.exit(1)
 }

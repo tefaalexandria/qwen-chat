@@ -9,8 +9,12 @@ import java.net.URL
  * Error raised while talking to the model server. [message] is written for the person using
  * the app (plain Arabic, no status codes); [technical] keeps the detail for logs only.
  */
-class QwenException(message: String, val technical: String? = null, val httpStatus: Int = 0) :
-    Exception(message)
+class QwenException(
+    message: String,
+    val technical: String? = null,
+    val httpStatus: Int = 0,
+    val keepPartial: String? = null
+) : Exception(message)
 
 /**
  * Minimal client for the Gradio API of the Qwen Space.
@@ -27,13 +31,13 @@ object QwenClient {
     private const val CONNECT_TIMEOUT_MS = 30_000
     private const val START_READ_TIMEOUT_MS = 90_000
     /** Abort when the stream says nothing at all for this long. */
-    const val SILENCE_LIMIT_MS = 300_000L
+    const val SILENCE_LIMIT_MS = 900_000L
     private const val USER_AGENT = "QwenChat-Android/1.1"
 
     // What the person sees. No status codes, no stack traces.
     const val MSG_SERVER_DOWN = "السيرفر مش بيرد دلوقتي، جرّب بعد شوية."
     const val MSG_NO_NETWORK = "مفيش اتصال بالإنترنت. اتّأكد من الشبكة وجرّب تاني."
-    const val MSG_TIMEOUT = "السيرفر سكت أكتر من ٥ دقايق، جرّب تاني."
+    const val MSG_TIMEOUT = "السيرفر المجاني مزحوم — الرد ممكن يتأخر. سيب الشاشة والتطبيق شغال وهيكمّل."
     const val MSG_CUT = "انقطع الاتصال قبل ما يوصل الرد، جرّب تاني."
     const val MSG_EMPTY = "وصل رد فاضي من السيرفر، جرّب تاني."
 
@@ -87,13 +91,32 @@ object QwenClient {
         }
     }
 
+    /** The answer plus whether the server actually finished it. */
+    class Answer(val text: String, val complete: Boolean)
+
     /**
      * Reads the event stream until the answer is complete and returns it.
      * [onPartial] receives interim text if the server streams one.
      */
     fun stream(eventId: String, onPartial: (String) -> Unit): String {
+        val answer = streamAnswer(eventId, onPartial) { false }
+        if (!answer.complete) throw QwenException(MSG_CUT)
+        return answer.text
+    }
+
+    /**
+     * Like [stream] but keeps whatever arrived when the stream stops early, and stops as soon
+     * as [cancelled] turns true.
+     */
+    fun streamAnswer(
+        eventId: String,
+        onPartial: (String) -> Unit,
+        cancelled: () -> Boolean = { false }
+    ): Answer {
         val conn = URL(BASE_URL + CALL_PATH + "/" + eventId).openConnection() as HttpURLConnection
         var timedOut = false
+        var wasCancelled = false
+        var lastPartial = ""
         val lastSeen = longArrayOf(System.currentTimeMillis())
         var watchdog: Thread? = null
         try {
@@ -106,7 +129,12 @@ object QwenClient {
             watchdog = Thread {
                 try {
                     while (!Thread.currentThread().isInterrupted) {
-                        Thread.sleep(15_000)
+                        Thread.sleep(1_000)
+                        if (cancelled()) {
+                            wasCancelled = true
+                            conn.disconnect()
+                            return@Thread
+                        }
                         if (System.currentTimeMillis() - lastSeen[0] > SILENCE_LIMIT_MS) {
                             timedOut = true
                             conn.disconnect()
@@ -120,15 +148,19 @@ object QwenClient {
             watchdog.start()
 
             val reader = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8))
-            val answer = parseStream(reader) { partial ->
+            val answer = parseStreamAnswer(reader) { partial ->
                 lastSeen[0] = System.currentTimeMillis()
+                lastPartial = partial
                 onPartial(partial)
             }
             reader.close()
             return answer
         } catch (e: QwenException) {
+            if (e.keepPartial != null) return Answer(e.keepPartial!!, false)
             throw e
         } catch (e: Exception) {
+            val partial = lastPartial
+            if (partial.isNotBlank()) return Answer(partial, false)
             throw QwenException(if (timedOut) MSG_TIMEOUT else MSG_CUT, e.toString())
         } finally {
             watchdog?.interrupt()
@@ -142,6 +174,16 @@ object QwenClient {
      * the screen.
      */
     fun parseStream(reader: BufferedReader, onPartial: (String) -> Unit = {}): String {
+        val answer = parseStreamAnswer(reader, onPartial)
+        if (!answer.complete) throw QwenException(MSG_CUT, keepPartial = answer.text)
+        return answer.text
+    }
+
+    /**
+     * The server-sent-event state machine. A stream that stops early keeps whatever text
+     * arrived ([Answer.complete] false) instead of losing it.
+     */
+    fun parseStreamAnswer(reader: BufferedReader, onPartial: (String) -> Unit = {}): Answer {
         var eventName = ""
         val data = StringBuilder()
         var completed: String? = null
@@ -179,16 +221,21 @@ object QwenClient {
             }
         }
 
-        // the server reports its own failures as an error event; keep its words out of the UI
-        if (completed == null && errorText != null) throw QwenException(MSG_SERVER_DOWN, errorText)
-        // a "complete" with nothing in it still carries an answer if the stream sent partials
+        if (completed == null && errorText != null) {
+            throw QwenException(
+                MSG_SERVER_DOWN,
+                errorText,
+                keepPartial = if (lastPartial.isBlank()) null else stripSpeedFooter(lastPartial)
+            )
+        }
         val answer = completed ?: lastPartial
         if (answer.isBlank()) {
             throw QwenException(if (sawComplete) MSG_EMPTY else MSG_CUT)
         }
         val cleaned = stripSpeedFooter(answer)
         if (cleaned.isBlank()) throw QwenException(MSG_EMPTY)
-        return cleaned
+        // if the server said "complete" it finished, even when it sent the text as partials
+        return Answer(cleaned, sawComplete)
     }
 
     /**

@@ -350,7 +350,14 @@ class MainActivity : Activity() {
         sendButton.setPadding(dp(18f), dp(12f), dp(18f), dp(12f))
         sendButton.background = rounded(palette.bubbleMine, 20f, 0)
         sendButton.isClickable = true
-        sendButton.setOnClickListener { send() }
+        sendButton.setOnClickListener {
+            if (store.pending() != null) {
+                ChatService.cancel(this)
+                toast("بوقف…")
+            } else {
+                send()
+            }
+        }
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         lp.marginStart = dp(8f)
         bar.addView(sendButton, lp)
@@ -389,8 +396,9 @@ class MainActivity : Activity() {
         if (!pending) live = null
         adapter.setData(msgs, pending, live)
         hint.visibility = if (msgs.isEmpty() && !pending) View.VISIBLE else View.GONE
-        sendButton.isEnabled = !pending
-        sendButton.alpha = if (pending) 0.45f else 1f
+        sendButton.text = if (pending) "إيقاف" else "إرسال"
+        sendButton.isEnabled = true
+        sendButton.alpha = 1f
         if (adapter.count > 0) {
             list.post { list.setSelection(adapter.count - 1) }
         }
@@ -455,6 +463,7 @@ class MainActivity : Activity() {
             val msg = if (typing) null else items[position]
             val mine = msg != null && msg.role == "user"
             val failed = msg != null && msg.role == "error"
+            val partial = msg != null && msg.status == "partial"
 
             val body = when {
                 typing -> if (!liveText.isNullOrBlank()) liveText!! else "…"
@@ -462,9 +471,9 @@ class MainActivity : Activity() {
             }
 
             val bubble = TextView(this@MainActivity)
-            bubble.text = if (failed) {
+            bubble.text = if (failed || partial) {
                 val span = android.text.SpannableStringBuilder(body)
-                val hint = "\n\nاضغط على الرسالة عشان تبعتها تاني"
+                val hint = if (partial) "\n\nالرد وقف هنا — اضغط عشان يكمّل" else "\n\nاضغط على الرسالة عشان تبعتها تاني"
                 span.append(hint)
                 span.setSpan(
                     android.text.style.RelativeSizeSpan(0.82f),
@@ -501,6 +510,8 @@ class MainActivity : Activity() {
                     val previous = previousUserText(position)
                     if (previous != null) resend(previous) else toast("ابعت الرسالة تاني من تحت")
                 }
+            } else if (partial) {
+                bubble.setOnClickListener { resend("كمّل") }
             }
 
             if (!typing && msg != null) {
