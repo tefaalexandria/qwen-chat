@@ -216,9 +216,9 @@ class ChatService : Service() {
     }
 
     private fun broadcast(live: String?) {
-        val i = Intent(ACTION_CHAT_UPDATED).setPackage(packageName)
-        if (live != null) i.putExtra(EXTRA_LIVE, live)
-        sendBroadcast(i)
+        // the chat screen listens on this bus; it lives in the same process, so updates land
+        // immediately instead of waiting for the screen to come back to the foreground
+        ChatBus.publish(live)
     }
 
     private fun createChannel() {

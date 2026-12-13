@@ -46,9 +46,10 @@ class MainActivity : Activity() {
     private lateinit var sendButton: TextView
     private var live: String? = null
 
-    private val receiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            live = intent?.getStringExtra(ChatService.EXTRA_LIVE)
+    /** Called from the service on every chunk while a reply is streaming. */
+    private val busListener: (String?) -> Unit = { text ->
+        runOnUiThread {
+            live = text
             refresh()
         }
     }
@@ -68,13 +69,8 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         visible = true
-        val filter = IntentFilter(ChatService.ACTION_CHAT_UPDATED)
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            registerReceiver(receiver, filter)
-        }
+        ChatBus.add(busListener)
+        live = ChatBus.liveText
         refresh()
         if (store.pending() != null) ChatService.ensureRunning(this)
     }
@@ -82,10 +78,7 @@ class MainActivity : Activity() {
     override fun onStop() {
         super.onStop()
         visible = false
-        try {
-            unregisterReceiver(receiver)
-        } catch (ignored: Exception) {
-        }
+        ChatBus.remove(busListener)
     }
 
     private fun resolveDark(): Boolean {
@@ -417,6 +410,8 @@ class MainActivity : Activity() {
         store.append("user", text, "sent")
         input.setText("")
         live = null
+        // mark the request as waiting here so the thinking dots show immediately
+        store.setPending(Pending(text, null, System.currentTimeMillis()))
         ChatService.startSend(this, text)
         refresh()
         scrollToEnd()
@@ -430,6 +425,7 @@ class MainActivity : Activity() {
         }
         store.append("user", text, "sent")
         live = null
+        store.setPending(Pending(text, null, System.currentTimeMillis()))
         ChatService.startSend(this, text)
         refresh()
         scrollToEnd()
