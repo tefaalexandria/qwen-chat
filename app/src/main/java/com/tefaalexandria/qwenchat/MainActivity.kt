@@ -44,10 +44,10 @@ class MainActivity : Activity() {
     private lateinit var hint: TextView
     private lateinit var input: EditText
     private lateinit var sendButton: TextView
-    private lateinit var jumpButton: TextView
+    private var jumpButton: TextView? = null
     private var live: String? = null
-    /** true while the person is reading at the end of the chat; scrolling up turns it off. */
-    private var atBottom = true
+    /** true while the app may follow new messages; a manual drag turns it off. */
+    private var autoFollow = true
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -58,6 +58,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashHandler()
         store = ChatStore(this)
         dark = resolveDark()
         palette = Palette(dark)
@@ -141,36 +142,55 @@ class MainActivity : Activity() {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
 
-        list.setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
-            override fun onScrollStateChanged(view: android.widget.AbsListView?, scrollState: Int) {}
-            override fun onScroll(
-                view: android.widget.AbsListView?,
-                firstVisibleItem: Int,
-                visibleItemCount: Int,
-                totalItemCount: Int
-            ) {
-                atBottom = nearBottom()
-                jumpButton.visibility = if (atBottom || totalItemCount == 0) View.GONE else View.VISIBLE
-            }
-        })
+        // Everything about the jump button lives in one guarded block: a failure here must
+        // never stop the chat from opening.
+        try {
+            // A real drag from the person means "let me read": stop following new messages.
+            // Nothing here measures pixels, so there is nothing to divide by or index into.
+            try {
+                list.setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
+                    override fun onScrollStateChanged(view: android.widget.AbsListView?, scrollState: Int) {
+                        try {
+                            if (scrollState == android.widget.AbsListView.OnScrollListener.SCROLL_STATE_TOUCH_SCROLL) {
+                                autoFollow = false
+                                jumpButton?.visibility = View.VISIBLE
+                            }
+                        } catch (ignored: Throwable) {
+                        }
+                    }
 
-        jumpButton = TextView(this)
-        jumpButton.text = "نزل لآخر الشات ↓"
-        jumpButton.setTextColor(palette.textPrimary)
-        jumpButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        jumpButton.setTypeface(Typeface.DEFAULT_BOLD)
-        jumpButton.setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
-        jumpButton.background = rounded(palette.bar, 18f, palette.divider)
-        jumpButton.isClickable = true
-        jumpButton.visibility = View.GONE
-        jumpButton.setOnClickListener { jumpToBottom() }
-        val jumpParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        )
-        jumpParams.bottomMargin = dp(12f)
-        listWrap.addView(jumpButton, jumpParams)
+                    override fun onScroll(
+                        view: android.widget.AbsListView?,
+                        firstVisibleItem: Int,
+                        visibleItemCount: Int,
+                        totalItemCount: Int
+                    ) {
+                    }
+                })
+            } catch (ignored: Throwable) {
+            }
+
+            val jump = TextView(this)
+            jump.text = "نزل لآخر الشات"
+            jump.setTextColor(palette.textPrimary)
+            jump.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            jump.setTypeface(Typeface.DEFAULT_BOLD)
+            jump.setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
+            jump.background = rounded(palette.bar, 18f, palette.divider)
+            jump.isClickable = true
+            jump.visibility = View.GONE
+            jump.setOnClickListener { jumpToBottom() }
+            jumpButton = jump
+            val jumpParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            )
+            jumpParams.bottomMargin = dp(12f)
+            listWrap.addView(jump, jumpParams)
+        } catch (t: Throwable) {
+            jumpButton = null
+        }
 
         hint = TextView(this)
         hint.text = "ابعت أول رسالة، والرد هيوصل هنا حتى لو قفلت الشاشة.\nالرد ممكن ياخد من دقيقة لخمس دقايق."
@@ -226,6 +246,7 @@ class MainActivity : Activity() {
         popup.menu.add(0, 3, 0, if (hasKey) "مفتاح API ✓" else "مفتاح API")
         popup.menu.add(0, 1, 1, if (dark) "الوضع النهاري" else "الوضع الليلي")
         popup.menu.add(0, 2, 2, "محادثة جديدة")
+        popup.menu.add(0, 4, 3, "آخر خطأ")
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> {
@@ -234,10 +255,50 @@ class MainActivity : Activity() {
                 }
                 2 -> confirmNewChat()
                 3 -> showKeyDialog()
+                4 -> showLastError()
             }
             true
         }
         popup.show()
+    }
+
+    /**
+     * Keeps the last crash on the device so a startup failure can be read from the app itself
+     * instead of guessed at. The system handler still runs afterwards.
+     */
+    private fun installCrashHandler() {
+        try {
+            val previous = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+                try {
+                    val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+                        .format(java.util.Date())
+                    val text = stamp + "\n" + android.util.Log.getStackTraceString(error)
+                    java.io.File(filesDir, "last_crash.txt").writeText(text)
+                } catch (ignored: Throwable) {
+                }
+                previous?.uncaughtException(thread, error)
+            }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    private fun showLastError() {
+        val text = try {
+            val file = java.io.File(filesDir, "last_crash.txt")
+            if (file.exists()) file.readText() else "مفيش أخطاء مسجّلة."
+        } catch (e: Exception) {
+            "مش قادر أقرا الملف: " + (e.message ?: "")
+        }
+        AlertDialog.Builder(
+            this,
+            if (dark) android.R.style.Theme_Material_Dialog_Alert
+            else android.R.style.Theme_Material_Light_Dialog_Alert
+        )
+            .setTitle("آخر خطأ")
+            .setMessage(text)
+            .setPositiveButton("تمام", null)
+            .show()
     }
 
     /** Lets the person paste their Hugging Face API key. It is encrypted on the device. */
@@ -408,6 +469,7 @@ class MainActivity : Activity() {
         store.append("user", text, "sent")
         input.setText("")
         live = null
+        autoFollow = true
         ChatService.startSend(this, text)
         refresh()
     }
@@ -433,23 +495,24 @@ class MainActivity : Activity() {
         sendButton.text = if (pending) "إيقاف" else "إرسال"
         sendButton.isEnabled = true
         sendButton.alpha = 1f
-        if (adapter.count > 0 && atBottom) {
-            list.post { if (atBottom) list.setSelection(adapter.count - 1) }
+        if (adapter.count > 0 && autoFollow) {
+            list.post {
+                try {
+                    if (autoFollow) list.setSelection(adapter.count - 1)
+                } catch (ignored: Throwable) {
+                }
+            }
         }
-        jumpButton.visibility = if (atBottom || adapter.count == 0) View.GONE else View.VISIBLE
-    }
-
-    /** True when the last message is on screen (within ~80dp of the end). */
-    private fun nearBottom(): Boolean {
-        if (list.childCount == 0) return true
-        val last = list.getChildAt(list.childCount - 1)
-        return last.bottom - list.height <= dp(80f)
+        jumpButton?.visibility = if (autoFollow || adapter.count == 0) View.GONE else View.VISIBLE
     }
 
     private fun jumpToBottom() {
-        atBottom = true
-        if (adapter.count > 0) list.setSelection(adapter.count - 1)
-        jumpButton.visibility = View.GONE
+        autoFollow = true
+        try {
+            if (adapter.count > 0) list.setSelection(adapter.count - 1)
+        } catch (ignored: Throwable) {
+        }
+        jumpButton?.visibility = View.GONE
     }
 
     private fun previousUserText(position: Int): String? {
