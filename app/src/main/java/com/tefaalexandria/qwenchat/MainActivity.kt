@@ -62,6 +62,7 @@ class MainActivity : Activity() {
         buildUi()
         askNotificationPermission()
         refresh()
+        scrollToEnd()
     }
 
     override fun onStart() {
@@ -418,6 +419,7 @@ class MainActivity : Activity() {
         live = null
         ChatService.startSend(this, text)
         refresh()
+        scrollToEnd()
     }
 
     /** Sends [text] again, used when the person taps an error bubble. */
@@ -430,6 +432,7 @@ class MainActivity : Activity() {
         live = null
         ChatService.startSend(this, text)
         refresh()
+        scrollToEnd()
     }
 
     private fun refresh() {
@@ -441,8 +444,18 @@ class MainActivity : Activity() {
         sendButton.text = if (pending) "إيقاف" else "إرسال"
         sendButton.isEnabled = true
         sendButton.alpha = 1f
-        if (adapter.count > 0) {
-            list.post { list.setSelection(adapter.count - 1) }
+    }
+
+    /**
+     * Jumps to the newest message once, and only when the person just acted (sent or retried).
+     * Nothing scrolls while a reply is streaming, so the view never fights a manual scroll.
+     */
+    private fun scrollToEnd() {
+        list.post {
+            try {
+                if (adapter.count > 0) list.setSelection(adapter.count - 1)
+            } catch (ignored: Throwable) {
+            }
         }
     }
 
