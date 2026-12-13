@@ -70,6 +70,22 @@ ANDROID_SDK_ROOT=~/sdk JAVA_HOME=~/jdk17 ./build.sh
 `build.sh` بيستخدم `aapt2` و`javac` و`kotlinc` و`d8` و`zipalign` و`apksigner` مباشرة،
 من غير Gradle. لو حابب تفتح المشروع في Android Studio، فيه ملفات Gradle جاهزة في الجذر.
 
+## الاختبارات
+
+كل منطق القراءة والتخزين مكتوب من غير اعتماد على أندرويد، عشان يتجرّب على JVM عادي:
+
+```bash
+kotlinc app/src/main/java/com/tefaalexandria/qwenchat/QwenClient.kt \
+        app/src/main/java/com/tefaalexandria/qwenchat/ChatStore.kt \
+        app/src/main/java/com/tefaalexandria/qwenchat/Base64Codec.kt \
+        app/src/main/java/com/tefaalexandria/qwenchat/HfClient.kt \
+        tools/jvmtest/SseTest.kt -d /tmp/t.jar
+java -cp "/tmp/t.jar:$HOME/kotlinc/lib/kotlin-stdlib.jar" SseTestKt
+```
+
+فيه اختبارات لقراءة الـSSE (٢١ حالة)، تخزين المحادثة، بناء نص السياق، مسار الـAPI،
+كشف الرد المقطوع، والتعليمات الدائمة.
+
 ## التوقيع
 
 الـ APK المنشور موقّع بمفتاح إصدار. المفتاح مش في الريبو (الريبو عام).
