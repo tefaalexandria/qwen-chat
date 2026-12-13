@@ -524,7 +524,7 @@ class MainActivity : Activity() {
             val bubble = TextView(this@MainActivity)
             bubble.text = if (failed || partial) {
                 val span = android.text.SpannableStringBuilder(body)
-                val hint = if (partial) "\n\nالرد وقف هنا — اضغط عشان يكمّل" else "\n\nاضغط على الرسالة عشان تبعتها تاني"
+                val hint = if (partial) "\n\nالرد ممكن يكون ناقص — اضغط عشان يكمّل" else "\n\nاضغط على الرسالة عشان تبعتها تاني"
                 span.append(hint)
                 span.setSpan(
                     android.text.style.RelativeSizeSpan(0.82f),

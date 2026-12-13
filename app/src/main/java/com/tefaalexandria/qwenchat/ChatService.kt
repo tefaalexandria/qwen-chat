@@ -112,12 +112,16 @@ class ChatService : Service() {
                     // With the person's own API key the whole conversation travels as messages.
                     try {
                         notifyProgress("Qwen بيفكر…")
-                        val reply = HfClient.chat(
+                        val answer = HfClient.chat(
                             token,
                             HfClient.DEFAULT_MODEL,
                             HfClient.buildMessages(store.messages(), text)
                         ) { partial -> broadcast(partial) }
-                        store.append("assistant", reply, "done")
+                        store.append(
+                            "assistant",
+                            answer.text,
+                            if (answer.truncated) "partial" else "done"
+                        )
                         return@Thread
                     } catch (e: Throwable) {
                         // say exactly what the router refused, then keep going on the free path
@@ -152,8 +156,10 @@ class ChatService : Service() {
                 )
                 val cleaned = answer.text.trim()
                 if (cleaned.isEmpty()) throw QwenException(QwenClient.MSG_EMPTY)
-                // an unfinished answer is kept and marked so the person can ask to continue
-                store.append("assistant", cleaned, if (answer.complete) "done" else "partial")
+                // an unfinished answer, or one the server cut at its token cap, is kept and
+                // marked so the person can ask the model to continue
+                val finished = answer.complete && !answer.truncated
+                store.append("assistant", cleaned, if (finished) "done" else "partial")
             } catch (t: Throwable) {
                 // Only plain Arabic reaches the screen; the technical detail stays in the log.
                 val friendly = when {

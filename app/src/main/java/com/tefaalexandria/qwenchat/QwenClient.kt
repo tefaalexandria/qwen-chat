@@ -33,6 +33,9 @@ object QwenClient {
     /** Abort when the stream says nothing at all for this long. */
     const val SILENCE_LIMIT_MS = 900_000L
     private const val USER_AGENT = "QwenChat-Android/1.1"
+    /** The Space generates at most this many tokens per answer. */
+    private const val TOKEN_CAP = 4096
+    private val FOOTER_TOKENS = Regex("⚡\\s*(\\d+)\\s*tokens")
 
     // What the person sees. No status codes, no stack traces.
     const val MSG_SERVER_DOWN = "السيرفر مش بيرد دلوقتي، جرّب بعد شوية."
@@ -91,8 +94,11 @@ object QwenClient {
         }
     }
 
-    /** The answer plus whether the server actually finished it. */
-    class Answer(val text: String, val complete: Boolean)
+    /**
+     * The answer, whether the server finished it, and whether it hit the server's token cap
+     * (the Space stops at 4096 tokens and still calls that "complete").
+     */
+    class Answer(val text: String, val complete: Boolean, val truncated: Boolean = false)
 
     /**
      * Reads the event stream until the answer is complete and returns it.
@@ -100,7 +106,7 @@ object QwenClient {
      */
     fun stream(eventId: String, onPartial: (String) -> Unit): String {
         val answer = streamAnswer(eventId, onPartial) { false }
-        if (!answer.complete) throw QwenException(MSG_CUT)
+        if (!answer.complete) throw QwenException(MSG_CUT, keepPartial = answer.text)
         return answer.text
     }
 
@@ -234,8 +240,10 @@ object QwenClient {
         }
         val cleaned = stripSpeedFooter(answer)
         if (cleaned.isBlank()) throw QwenException(MSG_EMPTY)
+        // the Space reports how many tokens it produced; at the cap the answer was cut short
+        val tokens = FOOTER_TOKENS.find(answer)?.groupValues?.get(1)?.toIntOrNull() ?: 0
         // if the server said "complete" it finished, even when it sent the text as partials
-        return Answer(cleaned, sawComplete)
+        return Answer(cleaned, sawComplete, tokens >= TOKEN_CAP - 64)
     }
 
     /**

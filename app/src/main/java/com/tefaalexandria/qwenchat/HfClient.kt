@@ -37,7 +37,7 @@ object HfClient {
         model: String,
         messages: List<Turn>,
         onPartial: (String) -> Unit = {}
-    ): String {
+    ): QwenClient.Answer {
         if (token.isBlank()) throw QwenException(MSG_KEY_MISSING)
         val candidates = (listOf(model) + FALLBACK_MODELS).distinct()
         var lastError: QwenException? = null
@@ -58,7 +58,7 @@ object HfClient {
         model: String,
         messages: List<Turn>,
         onPartial: (String) -> Unit
-    ): String {
+    ): QwenClient.Answer {
         val body = buildBody(model, messages, stream = true)
         var conn: HttpURLConnection? = null
         try {
@@ -87,17 +87,18 @@ object HfClient {
             }
 
             val contentType = conn.contentType ?: ""
-            val answer = if (contentType.contains("event-stream")) {
+            val answer: QwenClient.Answer = if (contentType.contains("event-stream")) {
                 val reader = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8))
-                val text = parseStream(reader, onPartial)
+                val result = parseStreamAnswer(reader, onPartial)
                 reader.close()
-                text
+                result
             } else {
-                extractContent(readAll(conn.inputStream))
+                val raw = readAll(conn.inputStream)
+                QwenClient.Answer(extractContent(raw), true, raw.contains("\"finish_reason\":\"length\""))
             }
-            val cleaned = text(answer)
+            val cleaned = text(answer.text)
             if (cleaned.isBlank()) throw QwenException(QwenClient.MSG_EMPTY)
-            return cleaned
+            return QwenClient.Answer(cleaned, answer.complete, answer.truncated)
         } catch (e: QwenException) {
             throw e
         } catch (e: Exception) {
@@ -149,9 +150,20 @@ object HfClient {
         raw.replace(Regex("\\n\\n---\\n\\*⚡.*\\*\\s*$", RegexOption.DOT_MATCHES_ALL), "").trimEnd()
 
     /** Reads an OpenAI-style SSE stream and returns the whole answer. */
-    fun parseStream(reader: BufferedReader, onPartial: (String) -> Unit = {}): String {
+    fun parseStream(reader: BufferedReader, onPartial: (String) -> Unit = {}): String =
+        parseStreamAnswer(reader, onPartial).text
+
+    /**
+     * Like [parseStream] but also says whether the model stopped because it hit its output
+     * limit (`finish_reason: "length"`), which means the answer was cut short.
+     */
+    fun parseStreamAnswer(
+        reader: BufferedReader,
+        onPartial: (String) -> Unit = {}
+    ): QwenClient.Answer {
         val answer = StringBuilder()
         val data = StringBuilder()
+        var hitLimit = false
         while (true) {
             val line = reader.readLine() ?: break
             if (line.isEmpty()) {
@@ -159,6 +171,7 @@ object HfClient {
                 data.setLength(0)
                 if (payload.isEmpty()) continue
                 if (payload == "[DONE]") break
+                if (payload.contains("\"finish_reason\":\"length\"")) hitLimit = true
                 val piece = extractContent(payload)
                 if (piece.isNotEmpty()) {
                     answer.append(piece)
@@ -169,7 +182,7 @@ object HfClient {
                 data.append(line.substring(5).trimStart())
             }
         }
-        return answer.toString()
+        return QwenClient.Answer(answer.toString(), true, hitLimit)
     }
 
     /** Pulls the assistant text out of one OpenAI-shaped JSON object. */
