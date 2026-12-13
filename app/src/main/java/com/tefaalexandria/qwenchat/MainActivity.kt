@@ -188,8 +188,10 @@ class MainActivity : Activity() {
 
     private fun openMenu(anchor: View) {
         val popup = PopupMenu(this, anchor)
-        popup.menu.add(0, 1, 0, if (dark) "الوضع النهاري" else "الوضع الليلي")
-        popup.menu.add(0, 2, 1, "محادثة جديدة")
+        val hasKey = SecretStore(this).hasToken()
+        popup.menu.add(0, 3, 0, if (hasKey) "مفتاح API ✓" else "مفتاح API")
+        popup.menu.add(0, 1, 1, if (dark) "الوضع النهاري" else "الوضع الليلي")
+        popup.menu.add(0, 2, 2, "محادثة جديدة")
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> {
@@ -197,10 +199,64 @@ class MainActivity : Activity() {
                     recreate()
                 }
                 2 -> confirmNewChat()
+                3 -> showKeyDialog()
             }
             true
         }
         popup.show()
+    }
+
+    /** Lets the person paste their Hugging Face API key. It is encrypted on the device. */
+    private fun showKeyDialog() {
+        val secrets = SecretStore(this)
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(22f), dp(8f), dp(22f), 0)
+
+        val field = EditText(this)
+        field.hint = "hf_..."
+        field.setText(secrets.token() ?: "")
+        field.setTextColor(palette.textPrimary)
+        field.setHintTextColor(palette.textSecondary)
+        field.textSize = 15f
+        field.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        field.setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
+        field.background = rounded(palette.inputBg, 12f, palette.divider)
+        box.addView(
+            field,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+
+        val note = TextView(this)
+        note.text = "المفتاح بيتحفظ على تليفونك بس، ومش بيتبعت لحد غير هاجينج فيس."
+        note.setTextColor(palette.textSecondary)
+        note.textSize = 12f
+        note.setPadding(dp(4f), dp(8f), dp(4f), 0)
+        box.addView(note)
+
+        AlertDialog.Builder(
+            this,
+            if (dark) android.R.style.Theme_Material_Dialog_Alert
+            else android.R.style.Theme_Material_Light_Dialog_Alert
+        )
+            .setTitle("مفتاح API")
+            .setView(box)
+            .setPositiveButton("حفظ") { _, _ ->
+                val value = field.text.toString().trim()
+                if (value.isEmpty()) {
+                    secrets.clear()
+                    toast("المفتاح اتمسح، التطبيق هيرجع للـSpace العام")
+                } else {
+                    secrets.save(value)
+                    toast("المفتاح اتحفظ على الجهاز")
+                }
+            }
+            .setNeutralButton("مسح") { _, _ ->
+                secrets.clear()
+                toast("المفتاح اتمسح، التطبيق هيرجع للـSpace العام")
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
     }
 
     private fun confirmNewChat() {

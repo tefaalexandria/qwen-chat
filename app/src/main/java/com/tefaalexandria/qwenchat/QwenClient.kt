@@ -28,7 +28,7 @@ object QwenClient {
     private const val START_READ_TIMEOUT_MS = 90_000
     /** Abort when the stream says nothing at all for this long. */
     const val SILENCE_LIMIT_MS = 300_000L
-    private const val USER_AGENT = "QwenChat-Android/1.0"
+    private const val USER_AGENT = "QwenChat-Android/1.1"
 
     // What the person sees. No status codes, no stack traces.
     const val MSG_SERVER_DOWN = "السيرفر مش بيرد دلوقتي، جرّب بعد شوية."
@@ -120,42 +120,12 @@ object QwenClient {
             watchdog.start()
 
             val reader = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8))
-            var eventName = ""
-            val data = StringBuilder()
-            var result: String? = null
-            var errorText: String? = null
-
-            while (true) {
-                val line = reader.readLine() ?: break
+            val answer = parseStream(reader) { partial ->
                 lastSeen[0] = System.currentTimeMillis()
-                if (line.isEmpty()) {
-                    val payload = data.toString().trim()
-                    when (eventName) {
-                        "complete" -> if (result == null) result = firstString(payload)
-                        "error" -> errorText = payload
-                        "generating" -> {
-                            val partial = firstString(payload)
-                            if (partial.isNotBlank()) onPartial(partial)
-                        }
-                    }
-                    eventName = ""
-                    data.setLength(0)
-                    if (result != null || errorText != null) break
-                } else if (line.startsWith("event:")) {
-                    eventName = line.substring(6).trim()
-                } else if (line.startsWith("data:")) {
-                    if (data.isNotEmpty()) data.append('\n')
-                    data.append(line.substring(5).trimStart())
-                }
+                onPartial(partial)
             }
             reader.close()
-
-            if (result == null && errorText == null) {
-                throw QwenException(if (timedOut) MSG_TIMEOUT else MSG_CUT)
-            }
-            // the server reports its own failures as an error event; keep its words out of the UI
-            if (result == null) throw QwenException(MSG_SERVER_DOWN, errorText)
-            return stripSpeedFooter(result!!)
+            return answer
         } catch (e: QwenException) {
             throw e
         } catch (e: Exception) {
@@ -164,6 +134,61 @@ object QwenClient {
             watchdog?.interrupt()
             conn.disconnect()
         }
+    }
+
+    /**
+     * The server-sent-event state machine, kept separate from the socket so it can be tested
+     * on its own. Returns the answer text, or throws [QwenException] with a message fit for
+     * the screen.
+     */
+    fun parseStream(reader: BufferedReader, onPartial: (String) -> Unit = {}): String {
+        var eventName = ""
+        val data = StringBuilder()
+        var completed: String? = null
+        var sawComplete = false
+        var errorText: String? = null
+        var lastPartial = ""
+
+        while (true) {
+            val line = reader.readLine() ?: break
+            if (line.isEmpty()) {
+                val payload = data.toString().trim()
+                when (eventName) {
+                    "complete" -> {
+                        sawComplete = true
+                        val text = firstText(payload)
+                        if (text.isNotBlank()) completed = text
+                    }
+                    "error" -> errorText = payload
+                    "generating" -> {
+                        val partial = firstText(payload)
+                        if (partial.isNotBlank()) {
+                            lastPartial = partial
+                            onPartial(partial)
+                        }
+                    }
+                }
+                eventName = ""
+                data.setLength(0)
+                if (completed != null || errorText != null) break
+            } else if (line.startsWith("event:")) {
+                eventName = line.substring(6).trim()
+            } else if (line.startsWith("data:")) {
+                if (data.isNotEmpty()) data.append('\n')
+                data.append(line.substring(5).trimStart())
+            }
+        }
+
+        // the server reports its own failures as an error event; keep its words out of the UI
+        if (completed == null && errorText != null) throw QwenException(MSG_SERVER_DOWN, errorText)
+        // a "complete" with nothing in it still carries an answer if the stream sent partials
+        val answer = completed ?: lastPartial
+        if (answer.isBlank()) {
+            throw QwenException(if (sawComplete) MSG_EMPTY else MSG_CUT)
+        }
+        val cleaned = stripSpeedFooter(answer)
+        if (cleaned.isBlank()) throw QwenException(MSG_EMPTY)
+        return cleaned
     }
 
     /**
@@ -178,77 +203,123 @@ object QwenClient {
         return stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
     }
 
-    /** Extracts the first JSON string of a `["..."]` (or `"..."`) payload. */
-    fun firstString(payload: String): String {
+    /**
+     * Pulls the answer text out of an event payload. Gradio sends an array of the function's
+     * outputs, so the text is usually the first string; nulls, empty strings, nested objects
+     * and plain strings are all handled.
+     */
+    fun firstText(payload: String): String {
         val s = payload.trim()
         if (s.isEmpty() || s == "null") return ""
-        if (s.startsWith("\"")) {
-            val end = s.lastIndexOf('"')
-            if (end <= 0) return ""
-            return unescape(s, 1, end)
+        if (s.startsWith("\"")) return unescapeWhole(s)
+        if (s.startsWith("{")) {
+            for (key in listOf("text", "content", "value", "message")) {
+                val marker = "\"" + key + "\""
+                val at = s.indexOf(marker)
+                if (at >= 0) {
+                    var i = s.indexOf(':', at + marker.length)
+                    if (i < 0) continue
+                    i++
+                    while (i < s.length && s[i] == ' ') i++
+                    if (i < s.length && s[i] == '"') {
+                        val sb = StringBuilder()
+                        i++
+                        while (i < s.length) {
+                            val c = s[i]
+                            if (c == '\\' && i + 1 < s.length) {
+                                sb.append(unescapeChar(s, i))
+                                i += if (s[i + 1] == 'u') 6 else 2
+                            } else if (c == '"') {
+                                break
+                            } else {
+                                sb.append(c)
+                                i++
+                            }
+                        }
+                        if (sb.isNotBlank()) return sb.toString()
+                    }
+                }
+            }
+            return ""
         }
         if (s.startsWith("[")) {
             var i = 1
             while (i < s.length) {
-                if (s[i] == '"') {
+                val c = s[i]
+                if (c == '"') {
                     val sb = StringBuilder()
                     i++
                     while (i < s.length) {
-                        val c = s[i]
-                        if (c == '\\' && i + 1 < s.length) {
-                            val e = s[i + 1]
-                            when (e) {
-                                'n' -> sb.append('\n')
-                                't' -> sb.append('\t')
-                                'r' -> sb.append('\r')
-                                'b' -> sb.append('\b')
-                                'f' -> sb.append('\u000C')
-                                'u' -> {
-                                    if (i + 5 < s.length) {
-                                        val code = s.substring(i + 2, i + 6).toIntOrNull(16)
-                                        if (code != null) sb.append(code.toChar())
-                                        i += 4
-                                    }
-                                }
-                                else -> sb.append(e)
-                            }
-                            i += 2
-                        } else if (c == '"') {
+                        val ch = s[i]
+                        if (ch == '\\' && i + 1 < s.length) {
+                            sb.append(unescapeChar(s, i))
+                            i += if (s[i + 1] == 'u') 6 else 2
+                        } else if (ch == '"') {
+                            i++
                             break
                         } else {
-                            sb.append(c)
+                            sb.append(ch)
                             i++
                         }
                     }
-                    return sb.toString()
+                    if (sb.isNotBlank()) return sb.toString()
+                } else if (c == '{') {
+                    // nested object: take the rest of it and look for a text field
+                    var depth = 0
+                    var j = i
+                    while (j < s.length) {
+                        if (s[j] == '{') depth++
+                        if (s[j] == '}') {
+                            depth--
+                            if (depth == 0) {
+                                j++
+                                break
+                            }
+                        }
+                        j++
+                    }
+                    val nested = firstText(s.substring(i, j))
+                    if (nested.isNotBlank()) return nested
+                    i = j
+                } else {
+                    i++
                 }
-                i++
             }
+            return ""
         }
         return s
     }
 
-    private fun unescape(s: String, from: Int, to: Int): String {
+    /** Decodes one escape sequence starting at the backslash in [s] at [i]. */
+    private fun unescapeChar(s: String, i: Int): String {
+        val e = s[i + 1]
+        return when (e) {
+            'n' -> "\n"
+            't' -> "\t"
+            'r' -> "\r"
+            'b' -> "\b"
+            'f' -> "\u000C"
+            'u' -> {
+                if (i + 5 < s.length) {
+                    val code = s.substring(i + 2, i + 6).toIntOrNull(16)
+                    if (code != null) code.toChar().toString() else ""
+                } else ""
+            }
+            else -> e.toString()
+        }
+    }
+
+    /** Decodes a payload that is a single JSON string literal. */
+    private fun unescapeWhole(s: String): String {
         val sb = StringBuilder()
-        var i = from
-        while (i < to) {
+        var i = 1
+        while (i < s.length) {
             val c = s[i]
-            if (c == '\\' && i + 1 < to) {
-                val e = s[i + 1]
-                when (e) {
-                    'n' -> sb.append('\n')
-                    't' -> sb.append('\t')
-                    'r' -> sb.append('\r')
-                    'u' -> {
-                        if (i + 5 < to) {
-                            val code = s.substring(i + 2, i + 6).toIntOrNull(16)
-                            if (code != null) sb.append(code.toChar())
-                            i += 4
-                        }
-                    }
-                    else -> sb.append(e)
-                }
-                i += 2
+            if (c == '\\' && i + 1 < s.length) {
+                sb.append(unescapeChar(s, i))
+                i += if (s[i + 1] == 'u') 6 else 2
+            } else if (c == '"') {
+                break
             } else {
                 sb.append(c)
                 i++

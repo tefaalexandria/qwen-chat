@@ -93,6 +93,18 @@ class ChatService : Service() {
         running = true
         val t = Thread {
             try {
+                val token = SecretStore(applicationContext).token()
+                if (!token.isNullOrBlank()) {
+                    // With the person's own API key the whole conversation travels as messages.
+                    notifyProgress("Qwen بيفكر…")
+                    val reply = HfClient.chat(
+                        token,
+                        HfClient.DEFAULT_MODEL,
+                        HfClient.buildMessages(store.messages(), text)
+                    ) { partial -> broadcast(partial) }
+                    store.append("assistant", reply, "done")
+                    return@Thread
+                }
                 var id = eventId
                 if (id == null) {
                     notifyProgress("Qwen بيستلم رسالتك…")
@@ -106,7 +118,7 @@ class ChatService : Service() {
                 val reply = QwenClient.stream(id) { partial ->
                     broadcast(partial)
                 }.trim()
-                if (reply.isEmpty()) throw QwenException("وصل رد فاضي من السيرفر")
+                if (reply.isEmpty()) throw QwenException(QwenClient.MSG_EMPTY)
                 store.append("assistant", reply, "done")
             } catch (t: Throwable) {
                 // Only plain Arabic reaches the screen; the technical detail stays in the log.
