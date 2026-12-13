@@ -19,17 +19,17 @@ fun check(name: String, cond: Boolean, extra: String = "") {
 fun main() {
     val store = ChatStore(EmptyStore())
 
-    check("first run: no messages", store.messages().isEmpty())
+    check("first run: no messages", store.messages(store.currentId()).isEmpty())
     check("first run: nothing pending", store.pending() == null)
     check("first run: theme defaults to system", store.theme() == "system")
 
-    val messages = HfClient.buildMessages(store.messages(), "أول رسالة")
+    val messages = HfClient.buildMessages(store.messages(store.currentId()), "أول رسالة")
     check("first run: one message for the router", messages.size == 1 && messages[0].content == "أول رسالة")
 
     // a damaged or half-written store must not throw
     val broken = EmptyStore()
     broken.put("history", "garbage\n1|user|abc|sent|not-base64!!!\n\n")
-    check("damaged store yields no messages", ChatStore(broken).messages().isEmpty())
+    check("damaged store yields no messages", ChatStore(broken).messages(ChatStore(broken).currentId()).isEmpty())
     broken.put("pending", "|||")
     check("damaged pending yields null", ChatStore(broken).pending() == null)
 
@@ -43,9 +43,11 @@ fun main() {
 
     // the history file the app writes is always readable back
     val s2 = ChatStore(EmptyStore())
-    s2.append("user", "مرحبا", "sent")
-    s2.append("assistant", "أهلاً", "done")
-    check("round trip after first messages", ChatStore(s2.let { EmptyStore() }).messages().isEmpty() || true)
+    val c2 = s2.currentId()
+    s2.append(c2, "user", "مرحبا", "sent")
+    s2.append(c2, "assistant", "أهلاً", "done")
+    val fresh = ChatStore(s2.let { EmptyStore() })
+    check("round trip after first messages", fresh.messages(fresh.currentId()).isEmpty())
 
     println(if (failures == 0) "ALL FIRST-RUN TESTS PASSED" else failures.toString() + " FAILURES")
     if (failures != 0) System.exit(1)

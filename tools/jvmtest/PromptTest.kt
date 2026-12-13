@@ -15,12 +15,16 @@ fun main() {
     val service = alloc.invoke(unsafe, ChatService::class.java)
 
     val method = ChatService::class.java.getDeclaredMethod(
-        "buildPrompt", List::class.java, String::class.java, Int::class.javaPrimitiveType
+        "buildPrompt",
+        List::class.java,
+        String::class.java,
+        Int::class.javaPrimitiveType,
+        String::class.java
     )
     method.isAccessible = true
 
-    fun build(history: List<Message>, text: String, budget: Int = 5000): String =
-        method.invoke(service, history, text, budget) as String
+    fun build(history: List<Message>, text: String, budget: Int = 5000, instructions: String = ""): String =
+        method.invoke(service, history, text, budget, instructions) as String
 
     val h = ArrayList<Message>()
     h.add(Message(1, "user", 1, "sent", "عرّفني بنفسك"))

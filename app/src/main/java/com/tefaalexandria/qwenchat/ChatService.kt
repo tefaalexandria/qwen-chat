@@ -21,6 +21,7 @@ class ChatService : Service() {
         const val ACTION_RESUME = "com.tefaalexandria.qwenchat.action.RESUME"
         const val ACTION_CANCEL = "com.tefaalexandria.qwenchat.action.CANCEL"
         const val EXTRA_TEXT = "extra_text"
+        const val EXTRA_CONV = "extra_conv"
         const val ACTION_CHAT_UPDATED = "com.tefaalexandria.qwenchat.CHAT_UPDATED"
         const val EXTRA_LIVE = "extra_live"
 
@@ -29,8 +30,14 @@ class ChatService : Service() {
         private const val NOTIF_DONE = 4243
         private const val STALE_REQUEST_MS = 15 * 60 * 1000L
 
-        fun startSend(ctx: Context, text: String) {
-            start(ctx, Intent(ctx, ChatService::class.java).setAction(ACTION_SEND).putExtra(EXTRA_TEXT, text))
+        fun startSend(ctx: Context, text: String, convId: Long) {
+            start(
+                ctx,
+                Intent(ctx, ChatService::class.java)
+                    .setAction(ACTION_SEND)
+                    .putExtra(EXTRA_TEXT, text)
+                    .putExtra(EXTRA_CONV, convId)
+            )
         }
 
         /** Stops waiting and keeps whatever text already arrived. */
@@ -73,8 +80,9 @@ class ChatService : Service() {
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
+                val convId = intent.getLongExtra(EXTRA_CONV, store.currentId())
                 startForeground(NOTIF_PROGRESS, progressNotification("بنبعت رسالتك…"))
-                beginRequest(text, null)
+                beginRequest(text, null, convId)
             }
             ACTION_RESUME -> {
                 val p = store.pending()
@@ -83,14 +91,14 @@ class ChatService : Service() {
                     return START_NOT_STICKY
                 }
                 if (System.currentTimeMillis() - p.startedAt > STALE_REQUEST_MS) {
-                    store.append("error", "الطلب ده وقف من زمان، ابعت الرسالة تاني.", "failed")
+                    store.append(p.convId, "error", "الطلب ده وقف من زمان، ابعت الرسالة تاني.", "failed")
                     store.clearPending()
                     broadcast(null)
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
                 startForeground(NOTIF_PROGRESS, progressNotification("بنستكمل الرد…"))
-                beginRequest(p.text, p.eventId)
+                beginRequest(p.text, p.eventId, p.convId)
             }
             ACTION_CANCEL -> {
                 cancelRequested = true
@@ -101,10 +109,10 @@ class ChatService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun beginRequest(text: String, eventId: String?) {
+    private fun beginRequest(text: String, eventId: String?, convId: Long) {
         if (running) return
         running = true
-        store.setPending(Pending(text, eventId, System.currentTimeMillis()))
+        store.setPending(Pending(convId, text, eventId, System.currentTimeMillis()))
         val t = Thread {
             try {
                 val token = SecretStore(applicationContext).token()
@@ -116,12 +124,13 @@ class ChatService : Service() {
                             token,
                             HfClient.DEFAULT_MODEL,
                             HfClient.buildMessages(
-                                store.messages(),
+                                store.messages(convId),
                                 text,
                                 instructions = store.instructions()
                             )
                         ) { partial -> broadcast(partial) }
                         store.append(
+                            convId,
                             "assistant",
                             answer.text,
                             if (answer.truncated) "partial" else "done"
@@ -135,6 +144,7 @@ class ChatService : Service() {
                             "خطأ غير متوقع: " + (e.message ?: e.javaClass.simpleName)
                         }
                         store.append(
+                            convId,
                             "error",
                             "مفتاح الـAPI ما اشتغلش:\n" + reason + "\nجرّبت المسار المجاني بدلًا منه.",
                             "failed"
@@ -150,12 +160,12 @@ class ChatService : Service() {
                     // characters of the chat before the new line.
                     id = QwenClient.start(
                         buildPrompt(
-                            store.messages(),
+                            store.messages(convId),
                             text,
                             instructions = store.instructions()
                         )
                     )
-                    store.setPending(Pending(text, id, System.currentTimeMillis()))
+                    store.setPending(Pending(convId, text, id, System.currentTimeMillis()))
                 }
                 notifyProgress("Qwen بيفكر… (ممكن ياخد وقت لو السيرفر مزحوم)")
                 cancelRequested = false
@@ -169,7 +179,7 @@ class ChatService : Service() {
                 // an unfinished answer, or one the server cut at its token cap, is kept and
                 // marked so the person can ask the model to continue
                 val finished = answer.complete && !answer.truncated
-                store.append("assistant", cleaned, if (finished) "done" else "partial")
+                store.append(convId, "assistant", cleaned, if (finished) "done" else "partial")
             } catch (t: Throwable) {
                 // Only plain Arabic reaches the screen; the technical detail stays in the log.
                 val friendly = when {
@@ -177,12 +187,12 @@ class ChatService : Service() {
                     t is QwenException -> t.message ?: QwenClient.MSG_SERVER_DOWN
                     else -> "حصلت مشكلة غير متوقعة، جرّب تاني."
                 }
-                store.append("error", friendly, "failed")
+                store.append(convId, "error", friendly, "failed")
             } finally {
                 store.clearPending()
                 running = false
                 broadcast(null)
-                finishUp()
+                finishUp(convId)
             }
         }
         worker = t
@@ -238,8 +248,8 @@ class ChatService : Service() {
         if (instructions.isBlank()) text
         else "[تعليمات دائمة]\n" + instructions.trim() + "\n\n" + text
 
-    private fun finishUp() {
-        if (!MainActivity.visible) postDoneNotification()
+    private fun finishUp(convId: Long) {
+        if (!MainActivity.visible) postDoneNotification(convId)
         stopForeground(true)
         stopSelf()
     }
@@ -294,11 +304,12 @@ class ChatService : Service() {
         nm.notify(NOTIF_PROGRESS, progressNotification(text))
     }
 
-    private fun postDoneNotification() {
+    private fun postDoneNotification(convId: Long) {
+        val name = store.conversation(convId)?.title.orEmpty()
         val n = builder()
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle("شات Qwen")
-            .setContentText("وصل الرد")
+            .setContentText(if (name.isBlank()) "وصل الرد" else "وصل الرد في «" + name + "»")
             .setAutoCancel(true)
             .setContentIntent(contentIntent())
             .build()

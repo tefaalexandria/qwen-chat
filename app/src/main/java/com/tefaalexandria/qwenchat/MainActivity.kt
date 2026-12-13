@@ -2,18 +2,16 @@ package com.tefaalexandria.qwenchat
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -27,6 +25,9 @@ import android.widget.ListView
 import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : Activity() {
 
@@ -44,12 +45,23 @@ class MainActivity : Activity() {
     private lateinit var hint: TextView
     private lateinit var input: EditText
     private lateinit var sendButton: TextView
+    private lateinit var titleView: TextView
     private var live: String? = null
+
+    private var convId: Long = 0L
+
+    private lateinit var drawer: LinearLayout
+    private lateinit var scrim: View
+    private lateinit var convList: ListView
+    private lateinit var convAdapter: ConvAdapter
+    private var drawerOpen = false
+    private var drawerWidth = 0
 
     /** Called from the service on every chunk while a reply is streaming. */
     private val busListener: (String?) -> Unit = { text ->
         runOnUiThread {
-            live = text
+            val p = store.pending()
+            live = if (p != null && p.convId == convId) text else null
             refresh()
         }
     }
@@ -60,6 +72,7 @@ class MainActivity : Activity() {
         store = ChatStore(this)
         dark = resolveDark()
         palette = Palette(dark)
+        convId = store.currentId()
         buildUi()
         askNotificationPermission()
         refresh()
@@ -70,15 +83,25 @@ class MainActivity : Activity() {
         super.onStart()
         visible = true
         ChatBus.add(busListener)
-        live = ChatBus.liveText
+        val p = store.pending()
+        live = if (p != null && p.convId == convId) ChatBus.liveText else null
         refresh()
-        if (store.pending() != null) ChatService.ensureRunning(this)
+        if (p != null) ChatService.ensureRunning(this)
     }
 
     override fun onStop() {
         super.onStop()
         visible = false
         ChatBus.remove(busListener)
+        closeDrawer(false)
+    }
+
+    override fun onBackPressed() {
+        if (drawerOpen) {
+            closeDrawer(true)
+            return
+        }
+        super.onBackPressed()
     }
 
     private fun resolveDark(): Boolean {
@@ -111,13 +134,16 @@ class MainActivity : Activity() {
             window.decorView.systemUiVisibility = flags
         }
 
-        val root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
+        val root = FrameLayout(this)
         root.layoutDirection = View.LAYOUT_DIRECTION_RTL
         root.setBackgroundColor(palette.bg)
 
-        root.addView(header())
-        root.addView(divider())
+        val content = LinearLayout(this)
+        content.orientation = LinearLayout.VERTICAL
+        content.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        content.setBackgroundColor(palette.bg)
+        content.addView(header())
+        content.addView(divider())
 
         val listWrap = FrameLayout(this)
         list = ListView(this)
@@ -130,7 +156,10 @@ class MainActivity : Activity() {
         list.adapter = adapter
         listWrap.addView(
             list,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
         )
 
         hint = TextView(this)
@@ -142,17 +171,53 @@ class MainActivity : Activity() {
         hint.visibility = View.GONE
         listWrap.addView(
             hint,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
         )
-        root.addView(
+        content.addView(
             listWrap,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         )
 
-        root.addView(divider())
-        root.addView(inputBar())
+        content.addView(divider())
+        content.addView(inputBar())
+
+        root.addView(
+            content,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        scrim = View(this)
+        scrim.setBackgroundColor(0xFF000000.toInt())
+        scrim.alpha = 0f
+        scrim.visibility = View.GONE
+        scrim.isClickable = true
+        scrim.setOnClickListener { closeDrawer(true) }
+        root.addView(
+            scrim,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        drawerWidth = (resources.displayMetrics.widthPixels * 0.84f).toInt()
+        drawer = drawerPanel()
+        val dlp = FrameLayout.LayoutParams(drawerWidth, ViewGroup.LayoutParams.MATCH_PARENT)
+        dlp.gravity = Gravity.RIGHT
+        drawer.translationX = drawerWidth.toFloat()
+        root.addView(drawer, dlp)
 
         setContentView(root)
+        drawer.post {
+            if (drawerWidth == 0) drawerWidth = drawer.width
+        }
     }
 
     private fun header(): View {
@@ -160,14 +225,36 @@ class MainActivity : Activity() {
         bar.orientation = LinearLayout.HORIZONTAL
         bar.gravity = Gravity.CENTER_VERTICAL
         bar.setBackgroundColor(palette.bg)
-        bar.setPadding(dp(18f), dp(14f), dp(10f), dp(12f))
+        bar.setPadding(dp(8f), dp(10f), dp(12f), dp(10f))
 
-        val title = TextView(this)
-        title.text = "شات Qwen"
-        title.setTextColor(palette.textPrimary)
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-        title.setTypeface(Typeface.DEFAULT_BOLD)
-        bar.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val burger = TextView(this)
+        burger.text = "☰"
+        burger.setTextColor(palette.textPrimary)
+        burger.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+        burger.gravity = Gravity.CENTER
+        burger.setPadding(dp(12f), dp(4f), dp(12f), dp(4f))
+        burger.isClickable = true
+        burger.setOnClickListener { openDrawer() }
+        bar.addView(
+            burger,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        titleView = TextView(this)
+        titleView.text = "شات Qwen"
+        titleView.setTextColor(palette.textPrimary)
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+        titleView.setTypeface(Typeface.DEFAULT_BOLD)
+        titleView.maxLines = 1
+        titleView.ellipsize = TextUtils.TruncateAt.END
+        titleView.setPadding(dp(6f), 0, dp(6f), 0)
+        bar.addView(
+            titleView,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
 
         val menu = TextView(this)
         menu.text = "⋮"
@@ -177,7 +264,13 @@ class MainActivity : Activity() {
         menu.setPadding(dp(14f), dp(2f), dp(14f), dp(2f))
         menu.isClickable = true
         menu.setOnClickListener { openMenu(it) }
-        bar.addView(menu, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        bar.addView(
+            menu,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
         return bar
     }
 
@@ -187,23 +280,244 @@ class MainActivity : Activity() {
         popup.menu.add(0, 3, 0, if (hasKey) "مفتاح API ✓" else "مفتاح API")
         popup.menu.add(0, 1, 1, if (dark) "الوضع النهاري" else "الوضع الليلي")
         popup.menu.add(0, 2, 2, "محادثة جديدة")
-        popup.menu.add(0, 5, 3, "تعليمات دائمة")
-        popup.menu.add(0, 4, 4, "آخر خطأ")
+        popup.menu.add(0, 6, 3, "المحادثات")
+        popup.menu.add(0, 5, 4, "تعليمات دائمة")
+        popup.menu.add(0, 4, 5, "آخر خطأ")
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> {
                     store.setTheme(if (dark) "light" else "dark")
                     recreate()
                 }
-                2 -> confirmNewChat()
+                2 -> newChat()
                 3 -> showKeyDialog()
                 4 -> showLastError()
                 5 -> showInstructionsDialog()
+                6 -> openDrawer()
             }
             true
         }
         popup.show()
     }
+
+    // -------------------------------------------------------------- drawer
+
+    private fun drawerPanel(): LinearLayout {
+        val panel = LinearLayout(this)
+        panel.orientation = LinearLayout.VERTICAL
+        panel.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        panel.setBackgroundColor(palette.bar)
+        panel.elevation = dp(8f).toFloat()
+
+        val top = LinearLayout(this)
+        top.orientation = LinearLayout.HORIZONTAL
+        top.gravity = Gravity.CENTER_VERTICAL
+        top.setPadding(dp(16f), dp(14f), dp(8f), dp(8f))
+
+        val label = TextView(this)
+        label.text = "المحادثات"
+        label.setTextColor(palette.textPrimary)
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        label.setTypeface(Typeface.DEFAULT_BOLD)
+        top.addView(
+            label,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+
+        val close = TextView(this)
+        close.text = "✕"
+        close.setTextColor(palette.textSecondary)
+        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        close.gravity = Gravity.CENTER
+        close.setPadding(dp(14f), dp(6f), dp(14f), dp(6f))
+        close.isClickable = true
+        close.setOnClickListener { closeDrawer(true) }
+        top.addView(
+            close,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        panel.addView(top)
+
+        val newChatButton = TextView(this)
+        newChatButton.text = "＋  محادثة جديدة"
+        newChatButton.setTextColor(palette.textOnMine)
+        newChatButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        newChatButton.setTypeface(Typeface.DEFAULT_BOLD)
+        newChatButton.gravity = Gravity.CENTER
+        newChatButton.setPadding(dp(12f), dp(11f), dp(12f), dp(11f))
+        newChatButton.background = rounded(palette.bubbleMine, 14f, 0)
+        newChatButton.isClickable = true
+        newChatButton.setOnClickListener {
+            newChat()
+            closeDrawer(true)
+        }
+        val nlp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        nlp.setMargins(dp(14f), dp(2f), dp(14f), dp(10f))
+        panel.addView(newChatButton, nlp)
+
+        convList = ListView(this)
+        convList.divider = null
+        convList.dividerHeight = 0
+        convList.setBackgroundColor(palette.bar)
+        convAdapter = ConvAdapter()
+        convList.adapter = convAdapter
+        panel.addView(
+            convList,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        )
+
+        panel.addView(divider())
+
+        val footer = LinearLayout(this)
+        footer.orientation = LinearLayout.VERTICAL
+        footer.setPadding(dp(6f), dp(4f), dp(6f), dp(8f))
+        footer.addView(footerRow("مفتاح API", 0))
+        footer.addView(footerRow("تعليمات دائمة", 1))
+        footer.addView(footerRow(if (dark) "الوضع النهاري" else "الوضع الليلي", 2))
+        footer.addView(footerRow("آخر خطأ", 3))
+        panel.addView(footer)
+        return panel
+    }
+
+    private fun footerRow(text: String, id: Int): View {
+        val row = TextView(this)
+        row.text = text
+        row.setTextColor(palette.textPrimary)
+        row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        row.setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
+        row.isClickable = true
+        row.setOnClickListener {
+            closeDrawer(false)
+            when (id) {
+                0 -> showKeyDialog()
+                1 -> showInstructionsDialog()
+                2 -> {
+                    store.setTheme(if (dark) "light" else "dark")
+                    recreate()
+                }
+                3 -> showLastError()
+            }
+        }
+        return row
+    }
+
+    private fun openDrawer() {
+        if (drawerOpen) return
+        drawerOpen = true
+        convAdapter.setData(store.conversations(), convId, store.pending()?.convId ?: -1L)
+        scrim.visibility = View.VISIBLE
+        drawer.animate().translationX(0f).setDuration(180).start()
+        scrim.animate().alpha(0.45f).setDuration(180).start()
+    }
+
+    private fun closeDrawer(animate: Boolean) {
+        if (!drawerOpen) return
+        drawerOpen = false
+        if (animate) {
+            drawer.animate().translationX(drawerWidth.toFloat()).setDuration(160).start()
+            scrim.animate().alpha(0f).setDuration(160).withEndAction {
+                if (!drawerOpen) scrim.visibility = View.GONE
+            }.start()
+        } else {
+            drawer.translationX = drawerWidth.toFloat()
+            scrim.animate().cancel()
+            scrim.alpha = 0f
+            scrim.visibility = View.GONE
+        }
+    }
+
+    // -------------------------------------------------------- conversations
+
+    private fun selectConversation(id: Long) {
+        val old = convId
+        if (old != id) {
+            store.dropEmptyExcept(id)
+            convId = id
+            store.setCurrent(id)
+            live = null
+        }
+        refresh()
+        scrollToEnd()
+        closeDrawer(true)
+    }
+
+    private fun newChat() {
+        if (store.pending() != null) {
+            toast("استنى الرد الأول")
+            return
+        }
+        val current = store.conversation(convId)
+        if (current != null && current.count == 0) {
+            // already on an empty chat, nothing to create
+            closeDrawer(true)
+            return
+        }
+        convId = store.newConversation()
+        live = null
+        refresh()
+        closeDrawer(true)
+    }
+
+    private fun renameDialog(id: Long) {
+        val current = store.conversation(id) ?: return
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(22f), dp(8f), dp(22f), 0)
+        val field = EditText(this)
+        field.setText(current.title)
+        field.hint = "اسم المحادثة"
+        field.setTextColor(palette.textPrimary)
+        field.setHintTextColor(palette.textSecondary)
+        field.textSize = 15f
+        field.setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
+        field.background = rounded(palette.inputBg, 12f, palette.divider)
+        box.addView(
+            field,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        AlertDialog.Builder(this, dialogTheme())
+            .setTitle("إعادة تسمية")
+            .setView(box)
+            .setPositiveButton("حفظ") { _, _ ->
+                store.rename(id, field.text.toString())
+                refresh()
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun deleteDialog(id: Long) {
+        val current = store.conversation(id) ?: return
+        val pending = store.pending()
+        val busy = pending != null && pending.convId == id
+        val name = if (current.title.isBlank()) "المحادثة دي" else "«" + current.title + "»"
+        val message = if (busy) "في رد لسه بيجهّز في المحادثة دي. الحذف هيلغي الطلب ويمسح المحادثة كلها."
+        else "هيتمسح " + name + " نهائيًا ومش هتقدر ترجعها."
+        AlertDialog.Builder(this, dialogTheme())
+            .setMessage(message)
+            .setNegativeButton("إلغاء", null)
+            .setPositiveButton("امسح") { _, _ ->
+                if (busy) ChatService.cancel(this)
+                val next = store.delete(id)
+                if (convId == id) {
+                    convId = next
+                    live = null
+                }
+                refresh()
+            }
+            .show()
+    }
+
+    // ------------------------------------------------------------- dialogs
 
     /**
      * Keeps the last crash on the device so a failure can be read from the app itself instead
@@ -214,8 +528,7 @@ class MainActivity : Activity() {
             val previous = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, error ->
                 try {
-                    val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
-                        .format(java.util.Date())
+                    val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
                     java.io.File(filesDir, "last_crash.txt")
                         .writeText(stamp + "\n" + android.util.Log.getStackTraceString(error))
                 } catch (ignored: Throwable) {
@@ -233,11 +546,7 @@ class MainActivity : Activity() {
         } catch (e: Exception) {
             "مش قادر أقرا الملف: " + (e.message ?: "")
         }
-        AlertDialog.Builder(
-            this,
-            if (dark) android.R.style.Theme_Material_Dialog_Alert
-            else android.R.style.Theme_Material_Light_Dialog_Alert
-        )
+        AlertDialog.Builder(this, dialogTheme())
             .setTitle("آخر خطأ")
             .setMessage(text)
             .setPositiveButton("تمام", null)
@@ -262,7 +571,10 @@ class MainActivity : Activity() {
         field.background = rounded(palette.inputBg, 12f, palette.divider)
         box.addView(
             field,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         )
 
         val note = TextView(this)
@@ -293,11 +605,7 @@ class MainActivity : Activity() {
                 }
                 runOnUiThread {
                     testButton.text = "اختبر المفتاح"
-                    AlertDialog.Builder(
-                        this,
-                        if (dark) android.R.style.Theme_Material_Dialog_Alert
-                        else android.R.style.Theme_Material_Light_Dialog_Alert
-                    )
+                    AlertDialog.Builder(this, dialogTheme())
                         .setTitle("نتيجة الاختبار")
                         .setMessage(result)
                         .setPositiveButton("تمام", null)
@@ -307,11 +615,7 @@ class MainActivity : Activity() {
         }
         box.addView(testButton)
 
-        AlertDialog.Builder(
-            this,
-            if (dark) android.R.style.Theme_Material_Dialog_Alert
-            else android.R.style.Theme_Material_Light_Dialog_Alert
-        )
+        AlertDialog.Builder(this, dialogTheme())
             .setTitle("مفتاح API")
             .setView(box)
             .setPositiveButton("حفظ") { _, _ ->
@@ -352,7 +656,10 @@ class MainActivity : Activity() {
         field.background = rounded(palette.inputBg, 12f, palette.divider)
         box.addView(
             field,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         )
 
         val note = TextView(this)
@@ -362,11 +669,7 @@ class MainActivity : Activity() {
         note.setPadding(dp(4f), dp(8f), dp(4f), 0)
         box.addView(note)
 
-        AlertDialog.Builder(
-            this,
-            if (dark) android.R.style.Theme_Material_Dialog_Alert
-            else android.R.style.Theme_Material_Light_Dialog_Alert
-        )
+        AlertDialog.Builder(this, dialogTheme())
             .setTitle("تعليمات دائمة")
             .setView(box)
             .setPositiveButton("حفظ") { _, _ ->
@@ -381,22 +684,11 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun confirmNewChat() {
-        if (store.pending() != null) {
-            toast("استنى الرد الأول")
-            return
-        }
-        if (store.messages().isEmpty()) return
-        AlertDialog.Builder(this, if (dark) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert)
-            .setMessage("تمسح المحادثة كلها؟")
-            .setNegativeButton("إلغاء", null)
-            .setPositiveButton("امسح") { _, _ ->
-                store.clear()
-                live = null
-                refresh()
-            }
-            .show()
-    }
+    private fun dialogTheme(): Int =
+        if (dark) android.R.style.Theme_Material_Dialog_Alert
+        else android.R.style.Theme_Material_Light_Dialog_Alert
+
+    // ---------------------------------------------------------------- input
 
     private fun divider(): View {
         val v = View(this)
@@ -426,7 +718,10 @@ class MainActivity : Activity() {
             InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
             InputType.TYPE_TEXT_FLAG_MULTI_LINE
         input.imeOptions = EditorInfo.IME_ACTION_NONE
-        bar.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(
+            input,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
 
         sendButton = TextView(this)
         sendButton.text = "إرسال"
@@ -438,14 +733,22 @@ class MainActivity : Activity() {
         sendButton.background = rounded(palette.bubbleMine, 20f, 0)
         sendButton.isClickable = true
         sendButton.setOnClickListener {
-            if (store.pending() != null) {
+            val p = store.pending()
+            if (p != null && p.convId == convId) {
                 ChatService.cancel(this)
                 toast("بوقف…")
+            } else if (p != null) {
+                val other = store.conversation(p.convId)
+                toast("في رد لسه بيجهّز في «" + (other?.title ?: "محادثة تانية") + "»")
+                openDrawer()
             } else {
                 send()
             }
         }
-        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        val lp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
         lp.marginStart = dp(8f)
         bar.addView(sendButton, lp)
         return bar
@@ -458,12 +761,13 @@ class MainActivity : Activity() {
             toast("في رد لسه في الطريق")
             return
         }
-        store.append("user", text, "sent")
+        val id = convId
+        store.append(id, "user", text, "sent")
         input.setText("")
         live = null
         // mark the request as waiting here so the thinking dots show immediately
-        store.setPending(Pending(text, null, System.currentTimeMillis()))
-        ChatService.startSend(this, text)
+        store.setPending(Pending(id, text, null, System.currentTimeMillis()))
+        ChatService.startSend(this, text, id)
         refresh()
         scrollToEnd()
     }
@@ -474,28 +778,32 @@ class MainActivity : Activity() {
             toast("في رد لسه في الطريق")
             return
         }
-        store.append("user", text, "sent")
+        val id = convId
+        store.append(id, "user", text, "sent")
         live = null
-        store.setPending(Pending(text, null, System.currentTimeMillis()))
-        ChatService.startSend(this, text)
+        store.setPending(Pending(id, text, null, System.currentTimeMillis()))
+        ChatService.startSend(this, text, id)
         refresh()
         scrollToEnd()
     }
 
     private fun refresh() {
-        val msgs = store.messages()
-        val pending = store.pending() != null
-        if (!pending) live = null
-        adapter.setData(msgs, pending, live)
-        hint.visibility = if (msgs.isEmpty() && !pending) View.VISIBLE else View.GONE
-        sendButton.text = if (pending) "إيقاف" else "إرسال"
-        sendButton.isEnabled = true
-        sendButton.alpha = 1f
+        val p = store.pending()
+        val busyHere = p != null && p.convId == convId
+        if (!busyHere) live = null
+        val msgs = store.messages(convId)
+        adapter.setData(msgs, busyHere, live)
+        hint.visibility = if (msgs.isEmpty() && !busyHere) View.VISIBLE else View.GONE
+        sendButton.text = if (busyHere) "إيقاف" else "إرسال"
+        val conv = store.conversation(convId)
+        titleView.text = if (conv == null || conv.title.isBlank()) "شات Qwen" else conv.title
+        if (drawerOpen) convAdapter.setData(store.conversations(), convId, p?.convId ?: -1L)
     }
 
     /**
-     * Jumps to the newest message once, and only when the person just acted (sent or retried).
-     * Nothing scrolls while a reply is streaming, so the view never fights a manual scroll.
+     * Jumps to the newest message once, and only when the person just acted (sent, opened a
+     * conversation or retried). Nothing scrolls while a reply is streaming, so the view never
+     * fights a manual scroll.
      */
     private fun scrollToEnd() {
         list.post {
@@ -549,7 +857,8 @@ class MainActivity : Activity() {
 
         override fun getCount(): Int = items.size + if (pending) 1 else 0
 
-        override fun getItem(position: Int): Any? = if (position < items.size) items[position] else null
+        override fun getItem(position: Int): Any? =
+            if (position < items.size) items[position] else null
 
         override fun getItemId(position: Int): Long = position.toLong()
 
@@ -575,12 +884,13 @@ class MainActivity : Activity() {
             val bubble = TextView(this@MainActivity)
             bubble.text = if (failed || partial) {
                 val span = android.text.SpannableStringBuilder(body)
-                val hint = if (partial) "\n\nالرد ممكن يكون ناقص — اضغط عشان يكمّل" else "\n\nاضغط على الرسالة عشان تبعتها تاني"
+                val hint = if (partial) "\n\nالرد ممكن يكون ناقص — اضغط عشان يكمّل"
+                else "\n\nاضغط على الرسالة عشان تبعتها تاني"
                 span.append(hint)
                 span.setSpan(
                     android.text.style.RelativeSizeSpan(0.82f),
                     body.length, span.length,
-                    android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
                 span
             } else {
@@ -626,8 +936,123 @@ class MainActivity : Activity() {
             }
 
             row.gravity = if (mine) Gravity.END else Gravity.START
-            row.addView(bubble, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            row.addView(
+                bubble,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
             return row
+        }
+    }
+
+    /** One row per saved conversation in the drawer. */
+    private inner class ConvAdapter : BaseAdapter() {
+
+        private val items = ArrayList<Conversation>()
+        private var active = -1L
+        private var waiting = -1L
+
+        fun setData(data: List<Conversation>, activeId: Long, waitingId: Long) {
+            items.clear()
+            items.addAll(data)
+            active = activeId
+            waiting = waitingId
+            notifyDataSetChanged()
+        }
+
+        override fun getCount(): Int = items.size
+
+        override fun getItem(position: Int): Any? = items[position]
+
+        override fun getItemId(position: Int): Long = items[position].id
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val conv = items[position]
+            val row = LinearLayout(this@MainActivity)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.setPadding(dp(14f), dp(9f), dp(6f), dp(9f))
+            row.isClickable = true
+            row.background = rounded(
+                if (conv.id == active) palette.inputBg else palette.bar,
+                12f,
+                if (conv.id == active) palette.divider else 0
+            )
+
+            val texts = LinearLayout(this@MainActivity)
+            texts.orientation = LinearLayout.VERTICAL
+
+            val name = TextView(this@MainActivity)
+            name.text = if (conv.title.isBlank()) "محادثة جديدة" else conv.title
+            name.setTextColor(if (conv.id == active) palette.textPrimary else palette.textSecondary)
+            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            name.maxLines = 1
+            name.ellipsize = TextUtils.TruncateAt.END
+            if (conv.id == active) name.setTypeface(Typeface.DEFAULT_BOLD)
+            texts.addView(name)
+
+            val sub = TextView(this@MainActivity)
+            val bits = ArrayList<String>()
+            if (conv.id == waiting) bits.add("بيجهّز رد…")
+            bits.add(if (conv.count == 0) "فاضية" else conv.count.toString() + " رسالة")
+            bits.add(when (conv.id) {
+                active -> "المفتوحة"
+                else -> relativeTime(conv.updated)
+            })
+            sub.text = bits.joinToString(" · ")
+            sub.setTextColor(palette.textSecondary)
+            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            texts.addView(sub)
+
+            row.addView(
+                texts,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+
+            val more = TextView(this@MainActivity)
+            more.text = "⋮"
+            more.setTextColor(palette.textSecondary)
+            more.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            more.gravity = Gravity.CENTER
+            more.setPadding(dp(12f), dp(2f), dp(12f), dp(2f))
+            more.isClickable = true
+            more.setOnClickListener { anchor ->
+                val popup = PopupMenu(this@MainActivity, anchor)
+                popup.menu.add(0, 1, 0, "إعادة تسمية")
+                popup.menu.add(0, 2, 1, "حذف")
+                popup.setOnMenuItemClickListener { item ->
+                    when (item.itemId) {
+                        1 -> renameDialog(conv.id)
+                        2 -> deleteDialog(conv.id)
+                    }
+                    true
+                }
+                popup.show()
+            }
+            row.addView(
+                more,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+
+            row.setOnClickListener { selectConversation(conv.id) }
+            return row
+        }
+    }
+
+    private fun relativeTime(ts: Long): String {
+        val diff = System.currentTimeMillis() - ts
+        val minutes = diff / 60000L
+        return when {
+            minutes < 1 -> "دلوقتي"
+            minutes < 60 -> "من " + minutes + " دقيقة"
+            minutes < 60 * 24 -> "من " + (minutes / 60) + " ساعة"
+            minutes < 60 * 24 * 7 -> "من " + (minutes / (60 * 24)) + " يوم"
+            else -> SimpleDateFormat("d MMM", Locale("ar")).format(Date(ts))
         }
     }
 }
