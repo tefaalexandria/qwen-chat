@@ -44,7 +44,10 @@ class MainActivity : Activity() {
     private lateinit var hint: TextView
     private lateinit var input: EditText
     private lateinit var sendButton: TextView
+    private lateinit var jumpButton: TextView
     private var live: String? = null
+    /** true while the person is reading at the end of the chat; scrolling up turns it off. */
+    private var atBottom = true
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -137,6 +140,37 @@ class MainActivity : Activity() {
             list,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
+
+        list.setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(view: android.widget.AbsListView?, scrollState: Int) {}
+            override fun onScroll(
+                view: android.widget.AbsListView?,
+                firstVisibleItem: Int,
+                visibleItemCount: Int,
+                totalItemCount: Int
+            ) {
+                atBottom = nearBottom()
+                jumpButton.visibility = if (atBottom || totalItemCount == 0) View.GONE else View.VISIBLE
+            }
+        })
+
+        jumpButton = TextView(this)
+        jumpButton.text = "نزل لآخر الشات ↓"
+        jumpButton.setTextColor(palette.textPrimary)
+        jumpButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        jumpButton.setTypeface(Typeface.DEFAULT_BOLD)
+        jumpButton.setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
+        jumpButton.background = rounded(palette.bar, 18f, palette.divider)
+        jumpButton.isClickable = true
+        jumpButton.visibility = View.GONE
+        jumpButton.setOnClickListener { jumpToBottom() }
+        val jumpParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        )
+        jumpParams.bottomMargin = dp(12f)
+        listWrap.addView(jumpButton, jumpParams)
 
         hint = TextView(this)
         hint.text = "ابعت أول رسالة، والرد هيوصل هنا حتى لو قفلت الشاشة.\nالرد ممكن ياخد من دقيقة لخمس دقايق."
@@ -399,9 +433,23 @@ class MainActivity : Activity() {
         sendButton.text = if (pending) "إيقاف" else "إرسال"
         sendButton.isEnabled = true
         sendButton.alpha = 1f
-        if (adapter.count > 0) {
-            list.post { list.setSelection(adapter.count - 1) }
+        if (adapter.count > 0 && atBottom) {
+            list.post { if (atBottom) list.setSelection(adapter.count - 1) }
         }
+        jumpButton.visibility = if (atBottom || adapter.count == 0) View.GONE else View.VISIBLE
+    }
+
+    /** True when the last message is on screen (within ~80dp of the end). */
+    private fun nearBottom(): Boolean {
+        if (list.childCount == 0) return true
+        val last = list.getChildAt(list.childCount - 1)
+        return last.bottom - list.height <= dp(80f)
+    }
+
+    private fun jumpToBottom() {
+        atBottom = true
+        if (adapter.count > 0) list.setSelection(adapter.count - 1)
+        jumpButton.visibility = View.GONE
     }
 
     private fun previousUserText(position: Int): String? {
