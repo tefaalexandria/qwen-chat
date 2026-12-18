@@ -73,7 +73,7 @@ object ServerManager {
 }
 
 object UpdateManager {
-    const val VERSION = "1.5"
+    const val VERSION = "1.5.2"
     data class Release(val tag: String, val apkUrl: String, val pageUrl: String)
 
     /** Latest GitHub release; null if none / network error. Blocking, IO only. */

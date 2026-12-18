@@ -88,6 +88,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -175,6 +176,14 @@ private val ThemeNames = listOf(
     "gemini" to "شبه Gemini", "instinct" to "شبه Instinct"
 )
 
+data class ThemeStyle(val font: FontFamily, val bubbleR: Int, val asstBg: Color?, val asstR: Int,
+ val inputR: Int, val badge: String, val greeting: String, val borderW: Int)
+fun styleFor(theme: String) = when(theme){
+ "claude" -> ThemeStyle(FontFamily.Serif, 10, Color(0xFFFFFFFF), 8, 12, "✳ Claude", "أهلًا، أنا كلود ستايل", 1)
+ "gemini" -> ThemeStyle(FontFamily.SansSerif, 28, Color(0xFFFFFFFF), 28, 32, "✦ Gemini", "✦ مرحبًا، جيميناي ستايل", 2)
+ "instinct" -> ThemeStyle(FontFamily.Monospace, 4, Color(0xFF1C1830), 4, 4, ">_ Instinct", ">_ Instinct جاهز", 2)
+ else -> ThemeStyle(FontFamily.SansSerif, 24, null, 0, 28, "● ChatGPT", "إزاي أقدر أساعدك؟", 1)
+}
 // ---- small stroke icons (ChatGPT-style outline), drawn locally ----
 private fun strokeIcon(name: String, block: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit): ImageVector =
     ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
@@ -316,9 +325,9 @@ class MainActivity : ComponentActivity() {
                 "claude" -> ClaudePalette
                 "gemini" -> GeminiPalette
                 "instinct" -> InstinctPalette
-                else -> if (dark) DarkPalette else LightPalette
+                else -> DarkPalette
             }
-            val darkScheme = theme == "instinct" || (theme == "chatgpt" && dark)
+            val darkScheme = theme == "instinct" || theme == "chatgpt"
             MaterialTheme(colorScheme = if (darkScheme) darkColorScheme() else lightColorScheme()) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Surface(modifier = Modifier.fillMaxSize(), color = palette.bg) {
@@ -547,7 +556,7 @@ private fun ChatRoot(palette: Palette, db: ChatDb, theme: String, onTheme: (Stri
         }
     ) {
         ChatScreen(
-            palette = palette,
+            palette = palette, theme = theme,
             onOpenDrawer = { scope.launch { drawerState.open() } },
             onNewChat = { db.openConversation(null) },
             onSend = onSend
@@ -562,7 +571,10 @@ private fun ChatRoot(palette: Palette, db: ChatDb, theme: String, onTheme: (Stri
                 Row(modifier = Modifier.fillMaxWidth().clickable { onTheme(id); showTheme = false }
                     .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (id == theme) "● " else "○ ", color = palette.accent, fontSize = 16.sp)
-                    Text(label, fontSize = 16.sp, color = palette.text) } } } },
+                    Box(Modifier.size(28.dp).clip(RoundedCornerShape(styleFor(id).bubbleR.dp))
+                      .background(when(id){"claude"->Color(0xFFD97757);"gemini"->Color(0xFF4285F4);"instinct"->Color(0xFF8B5CF6);else->Color(0xFF10A37F)}))
+                    Spacer(Modifier.width(10.dp))
+                    Text(label, fontSize = 16.sp, color = palette.text, fontFamily = styleFor(id).font) } } } },
             confirmButton = { TextButton(onClick = { showTheme = false }) { Text("إغلاق") } })
     }
     if (showAbout) {
@@ -746,7 +758,7 @@ private fun ConversationRow(
 
 @Composable
 private fun ChatScreen(
-    palette: Palette,
+    palette: Palette, theme: String,
     onOpenDrawer: () -> Unit,
     onNewChat: () -> Unit,
     onSend: (String) -> Unit
@@ -789,7 +801,8 @@ private fun ChatScreen(
                 Icon(IconMenu, "المحادثات", tint = palette.text)
             }
             Text(
-                "Q Dark",
+                "Q Dark  " + styleFor(theme).badge,
+                fontFamily = styleFor(theme).font,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = palette.text,
@@ -810,10 +823,10 @@ private fun ChatScreen(
                     verticalArrangement = Arrangement.Center
                 ) {
                     Text(
-                        "إزاي أقدر أساعدك؟",
+                        styleFor(theme).greeting,
                         fontSize = 24.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.text
+                        fontWeight = FontWeight.SemiBold, fontFamily = styleFor(theme).font,
+                        color = palette.accent
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
@@ -831,7 +844,7 @@ private fun ChatScreen(
                     verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
                     items(messages, key = { it.id }) { msg ->
-                        MessageItem(palette, msg, maxBubbleWidth)
+                        MessageItem(palette, theme, msg, maxBubbleWidth)
                     }
                     if (waitingHere) {
                         item {
@@ -874,9 +887,9 @@ private fun ChatScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp))
+                    .clip(RoundedCornerShape(styleFor(theme).inputR.dp))
                     .background(palette.inputBg)
-                    .border(1.dp, palette.inputBorder, RoundedCornerShape(28.dp))
+                    .border(styleFor(theme).borderW.dp, palette.accent, RoundedCornerShape(styleFor(theme).inputR.dp))
                     .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
@@ -932,7 +945,7 @@ private fun ChatScreen(
 }
 
 @Composable
-private fun MessageItem(palette: Palette, msg: ChatMessage, maxBubbleWidth: androidx.compose.ui.unit.Dp) {
+private fun MessageItem(palette: Palette, theme: String, msg: ChatMessage, maxBubbleWidth: androidx.compose.ui.unit.Dp) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var copied by remember(msg.id) { mutableStateOf(false) }
@@ -957,14 +970,15 @@ private fun MessageItem(palette: Palette, msg: ChatMessage, maxBubbleWidth: andr
             Box(
                 modifier = Modifier
                     .widthIn(max = maxBubbleWidth)
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(styleFor(theme).bubbleR.dp))
                     .background(palette.userBubble)
+                    .border(styleFor(theme).borderW.dp, palette.accent, RoundedCornerShape(styleFor(theme).bubbleR.dp))
                     .padding(horizontal = 18.dp, vertical = 10.dp)
             ) {
                 SelectionContainer {
                     Text(
                         msg.text,
-                        fontSize = 16.sp,
+                        fontSize = 16.sp, fontFamily = styleFor(theme).font,
                         lineHeight = 24.sp,
                         color = palette.text
                     )
@@ -974,11 +988,16 @@ private fun MessageItem(palette: Palette, msg: ChatMessage, maxBubbleWidth: andr
         }
     } else {
         // Assistant: plain full-width text, no bubble + copy action row
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth()
+            .then(if (styleFor(theme).asstBg != null) Modifier.clip(RoundedCornerShape(styleFor(theme).asstR.dp))
+                .background(styleFor(theme).asstBg!!)
+                .border(styleFor(theme).borderW.dp, palette.accent, RoundedCornerShape(styleFor(theme).asstR.dp))
+                .padding(12.dp) else Modifier)) {
+            Text(styleFor(theme).badge, fontSize = 12.sp, color = palette.accent, fontFamily = styleFor(theme).font)
             SelectionContainer {
                 Text(
                     msg.text,
-                    fontSize = 16.sp,
+                    fontSize = 16.sp, fontFamily = styleFor(theme).font,
                     lineHeight = 26.sp,
                     color = if (msg.role == "error") palette.error else palette.text,
                     modifier = Modifier.padding(horizontal = 4.dp)
