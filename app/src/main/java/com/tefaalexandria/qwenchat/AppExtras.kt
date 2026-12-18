@@ -33,8 +33,8 @@ object ServerManager {
      */
     fun search(ctx: Context): List<Candidate> {
         val hosts = linkedSetOf<Pair<String, String>>()
-        hosts.add("السيرفر الحالي" to current(ctx).substringBefore("/gradio_api"))
-        hosts.add("Qwen4 الرئيسي" to "https://wskwcwtjun-qwen4-35b-a3b.hf.space")
+        hosts.add("السيرفر اللي شغّال دلوقتي" to current(ctx).substringBefore("/gradio_api"))
+        hosts.add("سيرفر Qwen الأساسي" to "https://wskwcwtjun-qwen4-35b-a3b.hf.space")
         for (q in listOf("Qwen4-35B-A3B", "Qwen4", "Qwen3-30B-A3B")) {
             try {
                 val json = get("https://huggingface.co/api/spaces?search=$q&limit=30", 15000)
@@ -66,14 +66,14 @@ object ServerManager {
     private fun get(url: String, timeout: Int): String {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = timeout; c.readTimeout = timeout
-        c.setRequestProperty("User-Agent", "Q-Dark/1.5.1")
+        c.setRequestProperty("User-Agent", "Q-Dark/1.5.3")
         if (c.responseCode !in 200..299) throw RuntimeException("${c.responseCode}")
         return c.inputStream.bufferedReader(Charsets.UTF_8).readText()
     }
 }
 
 object UpdateManager {
-    const val VERSION = "1.5.2"
+    const val VERSION = "1.5.3"
     data class Release(val tag: String, val apkUrl: String, val pageUrl: String)
 
     /** Latest GitHub release; null if none / network error. Blocking, IO only. */
@@ -82,7 +82,7 @@ object UpdateManager {
             .openConnection() as HttpURLConnection
         c.connectTimeout = 15000; c.readTimeout = 15000
         c.setRequestProperty("Accept", "application/vnd.github+json")
-        c.setRequestProperty("User-Agent", "Q-Dark/1.5.1")
+        c.setRequestProperty("User-Agent", "Q-Dark/1.5.3")
         if (c.responseCode !in 200..299) null else {
             val o = JSONObject(c.inputStream.bufferedReader(Charsets.UTF_8).readText())
             var apk = ""

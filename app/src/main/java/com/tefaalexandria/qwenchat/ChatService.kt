@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -30,6 +31,8 @@ class ChatService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var db: ChatDb
     private val running = AtomicBoolean(false)
+    private var job: Job? = null
+    @Volatile private var stopRequested = false
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
@@ -42,6 +45,21 @@ class ChatService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            // Real stop: abort the HTTP call and cancel the coroutine so
+            // no late reply lands after the user pressed stop.
+            stopRequested = true
+            QwenApi.cancelActive()
+            job?.cancel()
+            val savePartial = intent.getBooleanExtra(EXTRA_SAVE_PARTIAL, true)
+            val convId = db.pendingConversationId()
+            val partial = db.pendingPartial()?.trim().orEmpty()
+            if (savePartial && convId != null && db.conversationExists(convId)) {
+                db.addMessage(
+                    convId, "assistant",
+                    if (partial.isNotEmpty()) partial + "\n\n— وقفت الرد هنا."
+                    else "وقفت الرد قبل ما يوصل."
+                )
+            }
             running.set(false)
             releaseWakeLock()
             db.clearPending()
@@ -51,6 +69,8 @@ class ChatService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        stopRequested = false
+        QwenApi.beginRequest()
         val convId = db.pendingConversationId()
         startForegroundCompat(waitingNotification(convId))
         val prompt = db.pendingPrompt()
@@ -70,7 +90,7 @@ class ChatService : Service() {
         }
         acquireWakeLock()
         val existingEvent = db.pendingEvent()
-        scope.launch {
+        job = scope.launch {
             try {
                 val reply = if (!existingEvent.isNullOrBlank()) {
                     // Resume the already-submitted request (reconnecting the
@@ -102,14 +122,22 @@ class ChatService : Service() {
                         onPartial = { db.setPendingPartial(it) }
                     )
                 }
-                db.addMessage(targetConversation(convId), "assistant", reply)
-                finish(success = true, convId = convId)
+                if (!stopRequested) {
+                    db.addMessage(targetConversation(convId), "assistant", reply)
+                    finish(success = true, convId = convId)
+                }
+            } catch (e: CancelledException) {
+                // User stopped it; the stop handler already tidied up.
             } catch (e: QwenException) {
-                db.addMessage(targetConversation(convId), "error", e.message ?: "حصل خطأ غير معروف.")
-                finish(success = false, convId = convId)
+                if (!stopRequested) {
+                    db.addMessage(targetConversation(convId), "error", e.message ?: "حصلت مشكلة مش واضحة.")
+                    finish(success = false, convId = convId)
+                }
             } catch (e: Exception) {
-                db.addMessage(targetConversation(convId), "error", "حصل خطأ غير متوقع: ${e.message ?: ""}")
-                finish(success = false, convId = convId)
+                if (!stopRequested) {
+                    db.addMessage(targetConversation(convId), "error", "حصلت مشكلة مش متوقعة: ${e.message ?: ""}")
+                    finish(success = false, convId = convId)
+                }
             } finally {
                 running.set(false)
                 releaseWakeLock()
@@ -137,7 +165,7 @@ class ChatService : Service() {
     /** Conversation the reply belongs to; recreated if it was deleted mid-flight. */
     private fun targetConversation(convId: Long?): Long =
         if (convId != null && db.conversationExists(convId)) convId
-        else db.createConversation("محادثة")
+        else db.createConversation("محادثة جديدة")
 
     private fun finish(success: Boolean, convId: Long?) {
         db.clearPending()
@@ -148,9 +176,9 @@ class ChatService : Service() {
             NOTIF_READY_ID,
             NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_launcher)
-                .setContentTitle(if (success) "Qwen4: الرد جاهز" else "Qwen4: حصلت مشكلة")
+                .setContentTitle(if (success) "Q Dark: الرد جاهز" else "Q Dark: حصلت مشكلة")
                 .setContentText(
-                    if (success) "اضغط عشان تشوف الرد" else "اضغط عشان تشوف التفاصيل"
+                    if (success) "دوس هنا عشان تشوف الرد" else "دوس هنا عشان تعرف حصل إيه"
                 )
                 .setContentIntent(openAppIntent(convId))
                 .setAutoCancel(true)
@@ -164,12 +192,21 @@ class ChatService : Service() {
     private fun waitingNotification(convId: Long?): Notification =
         NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher)
-            .setContentTitle("Qwen4 بيجهّز الرد…")
-            .setContentText("ممكن تخرج من التطبيق عادي، الرد هيوصلك هنا")
+            .setContentTitle("Q Dark بيجهّز الرد…")
+            .setContentText("تقدر تخرج من التطبيق، وهنبعتلك إشعار أول ما الرد يجهز")
             .setContentIntent(openAppIntent(convId))
+            .addAction(0, "وقّف الرد", stopIntent())
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
+
+    private fun stopIntent(): PendingIntent {
+        val intent = Intent(this, ChatService::class.java).setAction(ACTION_STOP)
+        return PendingIntent.getService(
+            this, 1, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
 
     private fun openAppIntent(convId: Long?): PendingIntent {
         val intent = Intent(this, MainActivity::class.java).apply {
@@ -195,8 +232,8 @@ class ChatService : Service() {
 
     private fun createChannel() {
         val channel = NotificationChannel(
-            CHANNEL_ID, "ردود Qwen4", NotificationManager.IMPORTANCE_DEFAULT
-        ).apply { description = "إشعار لما رد Qwen4 يجهز" }
+            CHANNEL_ID, "ردود Q Dark", NotificationManager.IMPORTANCE_DEFAULT
+        ).apply { description = "إشعار يوصلك أول ما رد Q Dark يجهز" }
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
@@ -216,6 +253,7 @@ class ChatService : Service() {
         private const val NOTIF_READY_ID = 1002
         const val ACTION_STOP = "com.tefaalexandria.qwenchat.STOP"
         const val EXTRA_CONVERSATION_ID = "conversation_id"
+        const val EXTRA_SAVE_PARTIAL = "save_partial"
 
         fun start(context: Context) {
             ContextCompat.startForegroundService(
@@ -223,9 +261,11 @@ class ChatService : Service() {
             )
         }
 
-        fun stop(context: Context) {
+        /** Stop generation now. savePartial=false when deleting the chat. */
+        fun stop(context: Context, savePartial: Boolean = true) {
             context.startService(
                 Intent(context, ChatService::class.java).setAction(ACTION_STOP)
+                    .putExtra(EXTRA_SAVE_PARTIAL, savePartial)
             )
         }
     }

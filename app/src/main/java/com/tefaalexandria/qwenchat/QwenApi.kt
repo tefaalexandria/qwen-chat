@@ -14,6 +14,9 @@ open class QwenException(message: String) : Exception(message)
 /** Server explicitly lost/expired the queued request; safe to resubmit. */
 class EventLostException(message: String) : QwenException(message)
 
+/** User pressed stop; not an error, never shown as one. */
+class CancelledException : Exception("cancelled")
+
 data class ReplyResult(val text: String, val tokens: Int)
 
 /**
@@ -25,6 +28,19 @@ data class ReplyResult(val text: String, val tokens: Int)
  */
 object QwenApi {
     @Volatile var currentBase: String = ServerManager.DEFAULT_BASE
+    @Volatile private var cancelled = false
+    @Volatile private var activeConn: HttpURLConnection? = null
+
+    /** Call before starting a request so a previous stop does not leak in. */
+    fun beginRequest() { cancelled = false }
+
+    /** Stop button: abort the in-flight HTTP call immediately. */
+    fun cancelActive() {
+        cancelled = true
+        try { activeConn?.disconnect() } catch (_: Exception) { }
+    }
+
+    private fun checkCancelled() { if (cancelled) throw CancelledException() }
     private val BASE get() = currentBase
     private const val TOKEN_CAP = 4096
     private const val CAP_THRESHOLD = 4000
@@ -32,6 +48,7 @@ object QwenApi {
     private const val MAX_RECONNECTS = 8
 
     fun submit(prompt: String): String {
+        checkCancelled()
         val conn = open("$BASE/v2/chat")
         conn.requestMethod = "POST"
         conn.doOutput = true
@@ -42,12 +59,12 @@ object QwenApi {
         val code = conn.responseCode
         val text = readAll(conn, code)
         if (code !in 200..299) {
-            throw QwenException("السيرفر رد بخطأ ($code). جرّب تاني بعد شوية.")
+            throw QwenException("السيرفر رد بخطأ (كود $code). استنى شوية وجرّب تاني.")
         }
         val eventId = try {
             JSONObject(text).optString("event_id")
         } catch (e: Exception) { "" }
-        if (eventId.isBlank()) throw QwenException("السيرفر ما بعتش رقم للطلب. جرّب تاني.")
+        if (eventId.isBlank()) throw QwenException("السيرفر مبعتش رقم للطلب. جرّب تاني.")
         return eventId
     }
 
@@ -69,19 +86,26 @@ object QwenApi {
                         onPartial(partial)
                     }
                 }
+            } catch (e: CancelledException) {
+                throw e
             } catch (e: EventLostException) {
                 throw e
             } catch (e: QwenException) {
                 throw e
             } catch (e: Exception) {
+                checkCancelled()
                 attempt++
                 if (attempt > MAX_RECONNECTS) {
                     throw QwenException(
-                        "الاتصال وقع كذا مرة والرد ما كملش. جرّب تاني، واتأكد إن التطبيق مستثنى من توفير البطارية."
+                        "الاتصال وقع كذا مرة والرد مكملش. جرّب تاني، واتأكد إن التطبيق مش مقيّد بتوفير البطارية."
                     )
                 }
                 val backoffMs = minOf(30_000L, 3_000L shl (attempt - 1))
-                Thread.sleep(backoffMs)
+                var slept = 0L
+                while (slept < backoffMs) {
+                    checkCancelled()
+                    Thread.sleep(minOf(250L, backoffMs - slept)); slept += 250L
+                }
             }
         }
     }
@@ -93,11 +117,11 @@ object QwenApi {
         val code = conn.responseCode
         if (code == 404) {
             readAll(conn, code)
-            throw EventLostException("الطلب القديم ضاع من السيرفر.")
+            throw EventLostException("الطلب القديم مبقاش موجود عند السيرفر.")
         }
         if (code !in 200..299) {
             readAll(conn, code)
-            throw QwenException("السيرفر رد بخطأ ($code) أثناء انتظار الرد. جرّب تاني.")
+            throw QwenException("السيرفر رد بخطأ (كود $code) وإحنا مستنيين الرد. جرّب تاني.")
         }
         var lastData: String? = null
         var currentEvent = ""
@@ -129,15 +153,15 @@ object QwenApi {
             // Stream ended without completion: connection dropped.
             // Signal reconnect (handled by awaitReply) unless server errored.
             if (sawError && lastData == null) {
-                throw QwenException("حصل خطأ عند السيرفر أثناء توليد الرد. جرّب تاني.")
+                throw QwenException("حصلت مشكلة عند السيرفر وهو بيجهّز الرد. جرّب تاني.")
             }
             throw java.io.IOException("stream ended before complete")
         }
-        val data = lastData ?: throw QwenException("الرد وصل فاضي. جرّب تاني.")
+        val data = lastData ?: throw QwenException("الرد وصل فاضي. جرّب تبعت سؤالك تاني.")
         val reply = extractText(data) ?: data
         val tokens = parseTokens(reply)
         val cleaned = stripStats(reply).trim()
-        if (cleaned.isEmpty()) throw QwenException("الرد وصل فاضي. جرّب تاني.")
+        if (cleaned.isEmpty()) throw QwenException("الرد وصل فاضي. جرّب تبعت سؤالك تاني.")
         return ReplyResult(cleaned, tokens)
     }
 
@@ -165,12 +189,14 @@ object QwenApi {
         onPartial: (String) -> Unit = {}
     ): String {
         try {
+            checkCancelled()
             var eventId = submit(prompt)
             onEventId(eventId)
             var result = awaitReply(eventId, onPartial)
             val full = StringBuilder(result.text)
             var continuations = 0
             while (result.tokens >= CAP_THRESHOLD && continuations < MAX_CONTINUATIONS) {
+                checkCancelled()
                 continuations++
                 val tail = full.toString().takeLast(2000)
                 val continuePrompt =
@@ -187,19 +213,26 @@ object QwenApi {
                 full.append("\n").append(result.text)
             }
             return full.toString().trim()
+        } catch (e: CancelledException) {
+            throw e
         } catch (e: QwenException) {
+            checkCancelled()
             throw e
         } catch (e: SocketTimeoutException) {
-            throw QwenException("الطلب خد وقت طويل قوي وانقطع. جرّب تاني، ولو السؤال طويل قصّره شوية.")
+            checkCancelled()
+            throw QwenException("الطلب طول قوي وانقطع. جرّب تاني، ولو سؤالك طويل قصّره حبة.")
         } catch (e: UnknownHostException) {
-            throw QwenException("مفيش اتصال بالإنترنت أو السيرفر مش متاح. اتأكد من النت وجرّب تاني.")
+            checkCancelled()
+            throw QwenException("مفيش نت، أو السيرفر مش شغّال دلوقتي. اتأكد من النت وجرّب تاني.")
         } catch (e: Exception) {
-            throw QwenException("حصلت مشكلة في الاتصال: ${e.message ?: "خطأ غير معروف"}. جرّب تاني.")
+            checkCancelled()
+            throw QwenException("حصلت مشكلة في الاتصال: ${e.message ?: "سببها مش واضح"}. جرّب تاني.")
         }
     }
 
     private fun open(url: String): HttpURLConnection {
         val conn = URL(url).openConnection() as HttpURLConnection
+        activeConn = conn
         conn.connectTimeout = 30_000
         conn.readTimeout = 10 * 60_000 // replies can take ~5 minutes
         conn.instanceFollowRedirects = true

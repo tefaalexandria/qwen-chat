@@ -172,17 +172,17 @@ private val InstinctPalette = Palette(
     error = Color(0xFFF2B8B5), accent = Color(0xFFA78BFA)
 )
 private val ThemeNames = listOf(
-    "chatgpt" to "شبه ChatGPT", "claude" to "شبه Claude",
-    "gemini" to "شبه Gemini", "instinct" to "شبه Instinct"
+    "chatgpt" to "شكل ChatGPT", "claude" to "شكل Claude",
+    "gemini" to "شكل Gemini", "instinct" to "شكل Instinct"
 )
 
 data class ThemeStyle(val font: FontFamily, val bubbleR: Int, val asstBg: Color?, val asstR: Int,
  val inputR: Int, val badge: String, val greeting: String, val borderW: Int)
 fun styleFor(theme: String) = when(theme){
- "claude" -> ThemeStyle(FontFamily.Serif, 10, Color(0xFFFFFFFF), 8, 12, "✳ Claude", "أهلًا، أنا كلود ستايل", 1)
- "gemini" -> ThemeStyle(FontFamily.SansSerif, 28, Color(0xFFFFFFFF), 28, 32, "✦ Gemini", "✦ مرحبًا، جيميناي ستايل", 2)
- "instinct" -> ThemeStyle(FontFamily.Monospace, 4, Color(0xFF1C1830), 4, 4, ">_ Instinct", ">_ Instinct جاهز", 2)
- else -> ThemeStyle(FontFamily.SansSerif, 24, null, 0, 28, "● ChatGPT", "إزاي أقدر أساعدك؟", 1)
+ "claude" -> ThemeStyle(FontFamily.Serif, 10, Color(0xFFFFFFFF), 8, 12, "✳ Claude", "أهلًا بيك، تحب نتكلم في إيه؟", 1)
+ "gemini" -> ThemeStyle(FontFamily.SansSerif, 28, Color(0xFFFFFFFF), 28, 32, "✦ Gemini", "✦ أهلًا بيك، اسألني عن أي حاجة", 2)
+ "instinct" -> ThemeStyle(FontFamily.Monospace, 4, Color(0xFF1C1830), 4, 4, ">_ Instinct", ">_ جاهز، اكتب سؤالك", 2)
+ else -> ThemeStyle(FontFamily.SansSerif, 24, null, 0, 28, "● ChatGPT", "أقدر أساعدك في إيه؟", 1)
 }
 // ---- small stroke icons (ChatGPT-style outline), drawn locally ----
 private fun strokeIcon(name: String, block: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit): ImageVector =
@@ -251,6 +251,12 @@ private val IconArchive = strokeIcon("archive") {
     lineTo(19f, 5f)
     moveTo(10f, 12f); lineTo(14f, 12f)
 }
+private val IconStop: ImageVector =
+    ImageVector.Builder("stop", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(7f, 7f); lineTo(17f, 7f); lineTo(17f, 17f); lineTo(7f, 17f); close()
+        }
+    }.build()
 private val IconArrowUp: ImageVector =
     ImageVector.Builder("arrowUp", 24.dp, 24.dp, 24f, 24f).apply {
         path(fill = SolidColor(Color.Black)) {
@@ -302,7 +308,7 @@ class MainActivity : ComponentActivity() {
             prefs.edit().putBoolean("battery_help_shown", true).apply()
             Toast.makeText(
                 this,
-                "عشان الرد ما يقفش في الخلفية: افتح القائمة > منع وقوف الرد في الخلفية (MIUI)",
+                "عشان الرد ميقفش وانت بره التطبيق: افتح القائمة واختار «خلي الرد يكمّل في الخلفية»",
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -454,39 +460,39 @@ private fun ChatRoot(palette: Palette, db: ChatDb, theme: String, onTheme: (Stri
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "منع وقوف الرد في الخلفية (MIUI)",
+                            "خلي الرد يكمّل في الخلفية",
                             fontSize = 15.sp, color = palette.text
                         )
                     }
-                    DrawerRow(palette, "الثيم: " + (ThemeNames.firstOrNull { it.first == theme }?.second ?: theme)) { showTheme = true }
-                    DrawerRow(palette, if (busy) "بيشتغل…" else "ابحث عن سيرفر تاني بيرد") {
-                        if (!busy) { busy = true; statusMsg = "بدوّر على سيرفرات Qwen وجرّبها…"
+                    DrawerRow(palette, "شكل التطبيق: " + (ThemeNames.firstOrNull { it.first == theme }?.second ?: theme)) { showTheme = true }
+                    DrawerRow(palette, if (busy) "ثواني…" else "دوّر على سيرفر تاني شغّال") {
+                        if (!busy) { busy = true; statusMsg = "بدوّر على سيرفرات شغّالة وبجرّبها واحد واحد…"
                             scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                                 val found = ServerManager.search(context)
                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                                     busy = false
-                                    if (found.isEmpty()) statusMsg = "ما لقيتش سيرفر بيرد دلوقتي، خليك على الحالي."
+                                    if (found.isEmpty()) statusMsg = "ملقيتش سيرفر تاني شغّال دلوقتي، فهنكمّل على اللي إحنا عليه."
                                     else { ServerManager.save(context, found[0].base)
-                                        statusMsg = "نقلت على أسرع سيرفر بيرد: " + found[0].name +
-                                            " (" + found[0].ms + "ms) — لقينا " + found.size + " سيرفر." }
+                                        statusMsg = "تمام، نقلنا لأسرع سيرفر شغّال: " + found[0].name +
+                                            " (رد في " + found[0].ms + " مللي ثانية). لقينا " + found.size + " سيرفر بيرد." }
                                 } } } }
-                    DrawerRow(palette, if (busy) "بيشتغل…" else "تحديث التطبيق") {
-                        if (!busy) { busy = true; statusMsg = "بدوّر على تحديث…"
+                    DrawerRow(palette, if (busy) "ثواني…" else "دوّر على تحديث للتطبيق") {
+                        if (!busy) { busy = true; statusMsg = "بدوّر على تحديث جديد…"
                             scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                                 val rel = UpdateManager.check()
                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                    if (rel == null) { busy = false; statusMsg = "ما قدرتش أوصل لجيت هاب، جرّب تاني." }
+                                    if (rel == null) { busy = false; statusMsg = "معرفتش أوصل لجيت هاب، جرّب تاني كمان شوية." }
                                     else if (!UpdateManager.isNewer(rel.tag)) { busy = false
-                                        statusMsg = "إنت على أحدث نسخة (" + UpdateManager.VERSION + ")." }
+                                        statusMsg = "إنت أصلًا على أحدث نسخة (" + UpdateManager.VERSION + ")." }
                                     else if (rel.apkUrl.isBlank()) { busy = false
                                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.pageUrl))) }
-                                    else { statusMsg = "بنزّل النسخة " + rel.tag + "…"
+                                    else { statusMsg = "بنزّل نسخة " + rel.tag + "، استنى حبة…"
                                         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                                             val ok = UpdateManager.downloadAndInstall(context, rel.apkUrl)
                                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                                                 busy = false
-                                                if (!ok) statusMsg = "التنزيل فشل، جرّب من صفحة الإصدارات." } } } } } } }
-                    DrawerRow(palette, "عن التطبيق والمطوّر") { showAbout = true }
+                                                if (!ok) statusMsg = "التنزيل مكملش، جرّبه من صفحة الإصدارات على جيت هاب." } } } } } } }
+                    DrawerRow(palette, "عن التطبيق") { showAbout = true }
                     statusMsg?.let { Text(it, fontSize = 13.sp, color = palette.accent,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
                     HorizontalDivider(color = palette.inputBorder)
@@ -498,7 +504,7 @@ private fun ChatRoot(palette: Palette, db: ChatDb, theme: String, onTheme: (Stri
                         if (active.isEmpty()) {
                             item {
                                 Text(
-                                    "لسه مفيش محادثات محفوظة",
+                                    "لسه معندكش محادثات محفوظة",
                                     color = palette.muted, fontSize = 14.sp,
                                     modifier = Modifier.padding(16.dp)
                                 )
@@ -531,7 +537,7 @@ private fun ChatRoot(palette: Palette, db: ChatDb, theme: String, onTheme: (Stri
                                     )
                                     Spacer(Modifier.width(12.dp))
                                     Text(
-                                        "المؤرشفة (${archived.size})",
+                                        "المحادثات المؤرشفة (${archived.size})",
                                         fontSize = 15.sp, color = palette.muted
                                     )
                                 }
@@ -566,7 +572,7 @@ private fun ChatRoot(palette: Palette, db: ChatDb, theme: String, onTheme: (Stri
 
     if (showTheme) {
         AlertDialog(onDismissRequest = { showTheme = false },
-            title = { Text("اختار الثيم") },
+            title = { Text("اختار شكل التطبيق") },
             text = { Column { ThemeNames.forEach { (id, label) ->
                 Row(modifier = Modifier.fillMaxWidth().clickable { onTheme(id); showTheme = false }
                     .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -581,23 +587,23 @@ private fun ChatRoot(palette: Palette, db: ChatDb, theme: String, onTheme: (Stri
         AlertDialog(onDismissRequest = { showAbout = false },
             title = { Text("Q Dark") },
             text = { Text("الإصدار " + UpdateManager.VERSION + "\n\n" +
-                "تطبيق شات عربي مع نموذج Qwen، بيستنى الرد في الخلفية وبيحفظ محادثاتك على موبايلك بس.\n\n" +
-                "المطوّر: أحمد توفيق — محاسب قانوني\nمكتب محاسبة أحمد توفيق، الهانوفيل، الإسكندرية\n" +
+                "تطبيق شات بالعربي مع نموذج Qwen. بيستنى الرد حتى لو خرجت منه، ومحادثاتك محفوظة على موبايلك بس، مش بتروح لأي حد.\n\n" +
+                "اللي عمله: أحمد توفيق — محاسب قانوني\nمكتب محاسبة أحمد توفيق، الهانوفيل، الإسكندرية\n" +
                 "واتساب: 01270180195\nالموقع: tawfikoffice.pages.dev\n" +
-                "الكود مفتوح: github.com/tefaalexandria/qwen-chat") },
+                "الكود مفتوح المصدر: github.com/tefaalexandria/qwen-chat") },
             confirmButton = { TextButton(onClick = { showAbout = false }) { Text("تمام") } })
     }
 
     if (showBatteryHelp) {
         AlertDialog(
             onDismissRequest = { showBatteryHelp = false },
-            title = { Text("منع وقوف الرد في الخلفية") },
+            title = { Text("خلي الرد يكمّل في الخلفية") },
             text = {
                 Text(
-                    "على موبايلات شاومي/ريدمي (MIUI) النظام ممكن يقطع الاتصال لما تقفل الشاشة أو تفتح تطبيق تاني. عشان الرد يكمل:\n" +
-                    "١) دوس «استثناء البطارية» واختار السماح/بدون قيود.\n" +
-                    "٢) دوس «التشغيل التلقائي» وفعّله للتطبيق.\n" +
-                    "٣) من إعدادات التطبيق > البطارية اختار «بدون قيود»."
+                    "موبايلات شاومي وريدمي ساعات بتقطع الاتصال أول ما تقفل الشاشة أو تفتح تطبيق تاني، فالرد بيقف. عشان يكمّل للآخر:\n" +
+                    "١) دوس «استثناء البطارية» واختار «بدون قيود».\n" +
+                    "٢) دوس «التشغيل التلقائي» وفعّله للتطبيق ده.\n" +
+                    "٣) ولو لسه بيقف، من إعدادات التطبيق ثم البطارية اختار «بدون قيود»."
                 )
             },
             confirmButton = {
@@ -632,7 +638,7 @@ private fun ChatRoot(palette: Palette, db: ChatDb, theme: String, onTheme: (Stri
                         } catch (e: Exception) {
                             Toast.makeText(
                                 context,
-                                "فعّل التشغيل التلقائي من إعدادات MIUI > التطبيقات",
+                                "فعّل التشغيل التلقائي من إعدادات الموبايل ثم التطبيقات",
                                 Toast.LENGTH_LONG
                             ).show()
                         }
@@ -647,7 +653,7 @@ private fun ChatRoot(palette: Palette, db: ChatDb, theme: String, onTheme: (Stri
         var title by remember(conv.id) { mutableStateOf(conv.title) }
         AlertDialog(
             onDismissRequest = { renameTarget = null },
-            title = { Text("إعادة تسمية المحادثة") },
+            title = { Text("غيّر اسم المحادثة") },
             text = {
                 OutlinedTextField(
                     value = title, onValueChange = { title = it },
@@ -658,7 +664,7 @@ private fun ChatRoot(palette: Palette, db: ChatDb, theme: String, onTheme: (Stri
                 TextButton(onClick = {
                     if (title.isNotBlank()) db.renameConversation(conv.id, title)
                     renameTarget = null
-                }) { Text("حفظ") }
+                }) { Text("احفظ") }
             },
             dismissButton = {
                 TextButton(onClick = { renameTarget = null }) { Text("إلغاء") }
@@ -670,20 +676,20 @@ private fun ChatRoot(palette: Palette, db: ChatDb, theme: String, onTheme: (Stri
         val isWaitingConv = conv.id == waitingConvId && waitingSince != 0L
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
-            title = { Text("حذف المحادثة؟") },
+            title = { Text("تمسح المحادثة دي؟") },
             text = {
                 Text(
                     if (isWaitingConv)
-                        "في رد لسه بيجهّز في المحادثة دي. الحذف هيلغي الطلب ويمسح المحادثة كلها."
-                    else "المحادثة دي هتتمسح نهائيًا ومش هتقدر ترجعها."
+                        "في رد لسه بيجهّز في المحادثة دي. لو مسحتها هنوقّف الرد ونمسح المحادثة كلها."
+                    else "المحادثة هتتمسح خالص ومش هتعرف ترجعها تاني."
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (isWaitingConv) ChatService.stop(context)
+                    if (isWaitingConv) ChatService.stop(context, savePartial = false)
                     db.deleteConversation(conv.id)
                     deleteTarget = null
-                }) { Text("احذف") }
+                }) { Text("امسح") }
             },
             dismissButton = {
                 TextButton(onClick = { deleteTarget = null }) { Text("إلغاء") }
@@ -732,7 +738,7 @@ private fun ConversationRow(
             modifier = Modifier.weight(1f)
         )
         if (waiting) {
-            Text("بيجهّز…", fontSize = 12.sp, color = palette.muted)
+            Text("بيرد…", fontSize = 12.sp, color = palette.muted)
         }
         Box {
             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(36.dp)) {
@@ -740,15 +746,15 @@ private fun ConversationRow(
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 DropdownMenuItem(
-                    text = { Text("إعادة تسمية") },
+                    text = { Text("غيّر الاسم") },
                     onClick = { menuOpen = false; onRename() }
                 )
                 DropdownMenuItem(
-                    text = { Text(if (conv.archived) "إلغاء الأرشفة" else "أرشفة") },
+                    text = { Text(if (conv.archived) "رجّعها من الأرشيف" else "أرشفها") },
                     onClick = { menuOpen = false; onArchiveToggle() }
                 )
                 DropdownMenuItem(
-                    text = { Text("حذف") },
+                    text = { Text("امسحها") },
                     onClick = { menuOpen = false; onDelete() }
                 )
             }
@@ -763,6 +769,7 @@ private fun ChatScreen(
     onNewChat: () -> Unit,
     onSend: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val messages by ChatBus.messages.collectAsState()
     val currentId by ChatBus.currentConversationId.collectAsState()
     val waitingSince by ChatBus.waitingSince.collectAsState()
@@ -830,7 +837,7 @@ private fun ChatScreen(
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "الرد ممكن ياخد من ثواني لحد حوالي ٥ دقايق، وتقدر تسيب التطبيق وترجع تلاقي كل حاجة مكانها.",
+                        "الرد ممكن ياخد من كام ثانية لحد خمس دقايق تقريبًا. تقدر تسيب التطبيق وترجع، هتلاقي الرد مستنيك.",
                         fontSize = 14.sp,
                         lineHeight = 21.sp,
                         color = palette.muted
@@ -849,14 +856,17 @@ private fun ChatScreen(
                     if (waitingHere) {
                         item {
                             val secs = ((now - waitingSince) / 1000).coerceAtLeast(0)
-                            val label = if (secs < 60) "بيفكر… ($secs ثانية)"
-                            else "بيفكر… (${secs / 60} دقيقة و${secs % 60} ثانية)"
-                            Text(
-                                label,
-                                fontSize = 15.sp,
-                                color = palette.muted,
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "بيفكّر… " + durationAr(secs),
+                                    fontSize = 15.sp,
+                                    color = palette.muted,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                                TextButton(onClick = { ChatService.stop(context) }) {
+                                    Text("وقّف الرد", color = palette.error, fontSize = 15.sp)
+                                }
+                            }
                         }
                     }
                 }
@@ -867,7 +877,7 @@ private fun ChatScreen(
         if (waitingElsewhere) {
             val secs = ((now - waitingSince) / 1000).coerceAtLeast(0)
             Text(
-                "في رد بيجهّز في محادثة تانية… ($secs ثانية)",
+                "في رد بيجهّز في محادثة تانية… " + durationAr(secs),
                 fontSize = 13.sp,
                 color = palette.muted,
                 modifier = Modifier
@@ -900,7 +910,7 @@ private fun ChatScreen(
                 ) {
                     if (input.isEmpty()) {
                         Text(
-                            "اسأل أي حاجة…",
+                            if (waitingSince != 0L) "استنى الرد، أو وقّفه واكتب سؤال جديد…" else "اكتب سؤالك هنا…",
                             fontSize = 16.sp,
                             color = palette.muted
                         )
@@ -921,27 +931,59 @@ private fun ChatScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                val canSend = input.isNotBlank() && waitingSince == 0L
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(if (canSend) palette.accent else palette.sendDisabledBg)
-                        .clickable(enabled = canSend) {
-                            onSend(input)
-                            input = ""
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        IconArrowUp, "إرسال",
-                        tint = palette.sendIcon,
-                        modifier = Modifier.size(20.dp)
-                    )
+                if (waitingSince != 0L) {
+                    // Stop generation, like ChatGPT's stop button.
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(palette.error)
+                            .clickable { ChatService.stop(context) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            IconStop, "وقّف الرد",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                } else {
+                    val canSend = input.isNotBlank()
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(if (canSend) palette.accent else palette.sendDisabledBg)
+                            .clickable(enabled = canSend) {
+                                onSend(input)
+                                input = ""
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            IconArrowUp, "ابعت",
+                            tint = palette.sendIcon,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+/** Natural Egyptian duration: "٥ ثواني" style counts without stiff grammar. */
+private fun durationAr(secs: Long): String {
+    fun unit(n: Long, one: String, two: String, few: String, many: String) = when {
+        n == 1L -> one
+        n == 2L -> two
+        n in 3..10 -> "$n $few"
+        else -> "$n $many"
+    }
+    val s = unit(secs % 60, "ثانية واحدة", "ثانيتين", "ثواني", "ثانية")
+    if (secs < 60) return "($s)"
+    val m = unit(secs / 60, "دقيقة واحدة", "دقيقتين", "دقايق", "دقيقة")
+    return if (secs % 60 == 0L) "($m)" else "($m و$s)"
 }
 
 @Composable
@@ -958,7 +1000,7 @@ private fun MessageItem(palette: Palette, theme: String, msg: ChatMessage, maxBu
     fun copy() {
         clipboard.setText(AnnotatedString(msg.text))
         copied = true
-        Toast.makeText(context, "اتنسخ", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "اتنسخ خلاص", Toast.LENGTH_SHORT).show()
     }
 
     if (msg.role == "user") {
