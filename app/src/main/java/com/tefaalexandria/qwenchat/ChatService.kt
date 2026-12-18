@@ -35,6 +35,7 @@ class ChatService : Service() {
     override fun onCreate() {
         super.onCreate()
         db = ChatDb(this)
+        QwenApi.currentBase = ServerManager.current(this)
         ChatBus.serviceRunning = true
         createChannel()
     }

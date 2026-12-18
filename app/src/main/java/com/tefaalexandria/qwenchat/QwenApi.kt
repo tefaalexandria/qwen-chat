@@ -24,7 +24,8 @@ data class ReplyResult(val text: String, val tokens: Int)
  * instead of resubmitting the question.
  */
 object QwenApi {
-    private const val BASE = "https://wskwcwtjun-qwen4-35b-a3b.hf.space/gradio_api/call"
+    @Volatile var currentBase: String = ServerManager.DEFAULT_BASE
+    private val BASE get() = currentBase
     private const val TOKEN_CAP = 4096
     private const val CAP_THRESHOLD = 4000
     private const val MAX_CONTINUATIONS = 3

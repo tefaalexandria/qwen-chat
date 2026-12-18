@@ -110,7 +110,8 @@ private data class Palette(
     val sendDisabledBg: Color,
     val drawerBg: Color,
     val selectedRow: Color,
-    val error: Color
+    val error: Color,
+    val accent: Color = Color(0xFF10A37F)
 )
 
 private val LightPalette = Palette(
@@ -141,6 +142,37 @@ private val DarkPalette = Palette(
     drawerBg = Color(0xFF171717),
     selectedRow = Color(0xFF2F2F2F),
     error = Color(0xFFF2B8B5)
+)
+
+
+// ---- v1.5 themes: Claude / Gemini / Instinct ----
+private val ClaudePalette = Palette(
+    bg = Color(0xFFFAF9F5), text = Color(0xFF3D3929), muted = Color(0xFF73706A),
+    userBubble = Color(0xFFF0EEE6), inputBg = Color(0xFFFFFFFF),
+    inputBorder = Color(0xFFE3E0D5), sendBg = Color(0xFFD97757),
+    sendIcon = Color(0xFFFFFFFF), sendDisabledBg = Color(0xFFE8D9D2),
+    drawerBg = Color(0xFFF5F4EE), selectedRow = Color(0xFFEBE8DC),
+    error = Color(0xFFB3261E), accent = Color(0xFFD97757)
+)
+private val GeminiPalette = Palette(
+    bg = Color(0xFFF0F4F9), text = Color(0xFF1F1F1F), muted = Color(0xFF5F6368),
+    userBubble = Color(0xFFD3E3FD), inputBg = Color(0xFFFFFFFF),
+    inputBorder = Color(0xFFDADCE0), sendBg = Color(0xFF0B57D0),
+    sendIcon = Color(0xFFFFFFFF), sendDisabledBg = Color(0xFFC2E7FF),
+    drawerBg = Color(0xFFE9EEF6), selectedRow = Color(0xFFD3E3FD),
+    error = Color(0xFFB3261E), accent = Color(0xFF4285F4)
+)
+private val InstinctPalette = Palette(
+    bg = Color(0xFF0F0D17), text = Color(0xFFF2EFFA), muted = Color(0xFFA79FC0),
+    userBubble = Color(0xFF2A2440), inputBg = Color(0xFF1C1830),
+    inputBorder = Color(0xFF3A3358), sendBg = Color(0xFF8B5CF6),
+    sendIcon = Color(0xFFFFFFFF), sendDisabledBg = Color(0xFF3A3358),
+    drawerBg = Color(0xFF151122), selectedRow = Color(0xFF2A2440),
+    error = Color(0xFFF2B8B5), accent = Color(0xFFA78BFA)
+)
+private val ThemeNames = listOf(
+    "chatgpt" to "شبه ChatGPT", "claude" to "شبه Claude",
+    "gemini" to "شبه Gemini", "instinct" to "شبه Instinct"
 )
 
 // ---- small stroke icons (ChatGPT-style outline), drawn locally ----
@@ -274,13 +306,23 @@ class MainActivity : ComponentActivity() {
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
+        QwenApi.currentBase = ServerManager.current(this)
         setContent {
             val dark = isSystemInDarkTheme()
-            val palette = if (dark) DarkPalette else LightPalette
-            MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+            var theme by remember {
+                mutableStateOf(prefs.getString("theme", "chatgpt") ?: "chatgpt")
+            }
+            val palette = when (theme) {
+                "claude" -> ClaudePalette
+                "gemini" -> GeminiPalette
+                "instinct" -> InstinctPalette
+                else -> if (dark) DarkPalette else LightPalette
+            }
+            val darkScheme = theme == "instinct" || (theme == "chatgpt" && dark)
+            MaterialTheme(colorScheme = if (darkScheme) darkColorScheme() else lightColorScheme()) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     Surface(modifier = Modifier.fillMaxSize(), color = palette.bg) {
-                        ChatRoot(palette, db, onSend = { sendMessage(it) })
+                        ChatRoot(palette, db, theme, { t -> theme = t; prefs.edit().putString("theme", t).apply() }, onSend = { sendMessage(it) })
                     }
                 }
             }
@@ -335,7 +377,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
+private fun ChatRoot(palette: Palette, db: ChatDb, theme: String, onTheme: (String) -> Unit, onSend: (String) -> Unit) {
     val context = LocalContext.current
     val conversations by ChatBus.conversations.collectAsState()
     val currentId by ChatBus.currentConversationId.collectAsState()
@@ -345,6 +387,10 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var showArchived by remember { mutableStateOf(false) }
     var showBatteryHelp by remember { mutableStateOf(false) }
+    var showTheme by remember { mutableStateOf(false) }
+    var showAbout by remember { mutableStateOf(false) }
+    var statusMsg by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<Conversation?>(null) }
     var deleteTarget by remember { mutableStateOf<Conversation?>(null) }
 
@@ -355,9 +401,10 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
 
     ModalNavigationDrawer(
         drawerState = drawerState,
+        gesturesEnabled = drawerState.isOpen,
         drawerContent = {
             ModalDrawerSheet(
-                modifier = Modifier.width(300.dp),
+                modifier = Modifier.fillMaxWidth(0.85f).widthIn(max = 320.dp),
                 drawerContainerColor = palette.drawerBg
             ) {
                 Column(modifier = Modifier.fillMaxHeight().statusBarsPadding()) {
@@ -369,7 +416,7 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            "Qwen4", fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                            "Q unlimited", fontSize = 18.sp, fontWeight = FontWeight.Bold,
                             color = palette.text
                         )
                         IconButton(onClick = { openAndClose(null) }) {
@@ -402,6 +449,37 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
                             fontSize = 15.sp, color = palette.text
                         )
                     }
+                    DrawerRow(palette, "الثيم: " + (ThemeNames.firstOrNull { it.first == theme }?.second ?: theme)) { showTheme = true }
+                    DrawerRow(palette, if (busy) "بيشتغل…" else "ابحث عن سيرفر تاني بيرد") {
+                        if (!busy) { busy = true; statusMsg = "بدوّر على سيرفرات Qwen وجرّبها…"
+                            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                val found = ServerManager.search(context)
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    busy = false
+                                    if (found.isEmpty()) statusMsg = "ما لقيتش سيرفر بيرد دلوقتي، خليك على الحالي."
+                                    else { ServerManager.save(context, found[0].base)
+                                        statusMsg = "نقلت على أسرع سيرفر بيرد: " + found[0].name +
+                                            " (" + found[0].ms + "ms) — لقينا " + found.size + " سيرفر." }
+                                } } } }
+                    DrawerRow(palette, if (busy) "بيشتغل…" else "تحديث التطبيق") {
+                        if (!busy) { busy = true; statusMsg = "بدوّر على تحديث…"
+                            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                val rel = UpdateManager.check()
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    if (rel == null) { busy = false; statusMsg = "ما قدرتش أوصل لجيت هاب، جرّب تاني." }
+                                    else if (!UpdateManager.isNewer(rel.tag)) { busy = false
+                                        statusMsg = "إنت على أحدث نسخة (" + UpdateManager.VERSION + ")." }
+                                    else if (rel.apkUrl.isBlank()) { busy = false
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.pageUrl))) }
+                                    else { statusMsg = "بنزّل النسخة " + rel.tag + "…"
+                                        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                            val ok = UpdateManager.downloadAndInstall(context, rel.apkUrl)
+                                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                                busy = false
+                                                if (!ok) statusMsg = "التنزيل فشل، جرّب من صفحة الإصدارات." } } } } } } }
+                    DrawerRow(palette, "عن التطبيق والمطوّر") { showAbout = true }
+                    statusMsg?.let { Text(it, fontSize = 13.sp, color = palette.accent,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
                     HorizontalDivider(color = palette.inputBorder)
                     LazyColumn(
                         modifier = Modifier.weight(1f),
@@ -474,6 +552,28 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
             onNewChat = { db.openConversation(null) },
             onSend = onSend
         )
+    }
+
+
+    if (showTheme) {
+        AlertDialog(onDismissRequest = { showTheme = false },
+            title = { Text("اختار الثيم") },
+            text = { Column { ThemeNames.forEach { (id, label) ->
+                Row(modifier = Modifier.fillMaxWidth().clickable { onTheme(id); showTheme = false }
+                    .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (id == theme) "● " else "○ ", color = palette.accent, fontSize = 16.sp)
+                    Text(label, fontSize = 16.sp, color = palette.text) } } } },
+            confirmButton = { TextButton(onClick = { showTheme = false }) { Text("إغلاق") } })
+    }
+    if (showAbout) {
+        AlertDialog(onDismissRequest = { showAbout = false },
+            title = { Text("Q unlimited") },
+            text = { Text("الإصدار " + UpdateManager.VERSION + "\n\n" +
+                "تطبيق شات عربي مع نموذج Qwen، بيستنى الرد في الخلفية وبيحفظ محادثاتك على موبايلك بس.\n\n" +
+                "المطوّر: أحمد توفيق — محاسب قانوني\nمكتب محاسبة أحمد توفيق، الهانوفيل، الإسكندرية\n" +
+                "واتساب: 01270180195\nالموقع: tawfikoffice.pages.dev\n" +
+                "الكود مفتوح: github.com/tefaalexandria/qwen-chat") },
+            confirmButton = { TextButton(onClick = { showAbout = false }) { Text("تمام") } })
     }
 
     if (showBatteryHelp) {
@@ -580,6 +680,14 @@ private fun ChatRoot(palette: Palette, db: ChatDb, onSend: (String) -> Unit) {
     }
 }
 
+@Composable
+private fun DrawerRow(palette: Palette, label: String, onClick: () -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth().clickable { onClick() }
+        .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 15.sp, color = palette.text) }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ConversationRow(
@@ -681,7 +789,7 @@ private fun ChatScreen(
                 Icon(IconMenu, "المحادثات", tint = palette.text)
             }
             Text(
-                "Qwen4",
+                "Q unlimited",
                 fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = palette.text,
@@ -805,7 +913,7 @@ private fun ChatScreen(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(if (canSend) palette.sendBg else palette.sendDisabledBg)
+                        .background(if (canSend) palette.accent else palette.sendDisabledBg)
                         .clickable(enabled = canSend) {
                             onSend(input)
                             input = ""

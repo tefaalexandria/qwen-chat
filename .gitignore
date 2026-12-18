@@ -1,7 +1,10 @@
-keystore.properties
 *.jks
 *.keystore
+*.bak
 local.properties
-.gradle/
-build/
 app/build/
+.gradle/
+*.apk
+*.idsig
+*.zip
+huawei/

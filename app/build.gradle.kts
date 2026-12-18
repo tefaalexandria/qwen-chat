@@ -1,5 +1,3 @@
-import java.util.Properties
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -14,31 +12,12 @@ android {
         applicationId = "com.tefaalexandria.qwenchat2"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "1.4.1"
+        versionCode = 8
+        versionName = "1.5"
     }
 
     signingConfigs {
         getByName("debug") {
-            enableV1Signing = true
-            enableV2Signing = true
-            enableV3Signing = true
-        }
-        // Release key: credentials come from keystore.properties (never committed)
-        // or from the QWEN_KEYSTORE_PASSWORD environment variable.
-        create("release") {
-            val propsFile = rootProject.file("keystore.properties")
-            val props = Properties().apply {
-                if (propsFile.exists()) propsFile.inputStream().use { load(it) }
-            }
-            storeFile = rootProject.file(
-                props.getProperty("storeFile") ?: "../qwen4chat-release.jks"
-            )
-            storePassword = props.getProperty("storePassword")
-                ?: System.getenv("QWEN_KEYSTORE_PASSWORD")
-            keyAlias = props.getProperty("keyAlias") ?: "qwen4chat-release"
-            keyPassword = props.getProperty("keyPassword")
-                ?: System.getenv("QWEN_KEYSTORE_PASSWORD")
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true
@@ -51,8 +30,6 @@ android {
         }
         release {
             isMinifyEnabled = false
-            isDebuggable = false
-            signingConfig = signingConfigs.getByName("release")
         }
     }
     compileOptions {
