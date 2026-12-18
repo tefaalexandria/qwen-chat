@@ -9,7 +9,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Server discovery/fallback + in-app update (v1.5 Q unlimited). */
+/** Server discovery/fallback + in-app update (v1.5 Q Dark). */
 object ServerManager {
     const val DEFAULT_BASE = "https://wskwcwtjun-qwen4-35b-a3b.hf.space/gradio_api/call"
     private const val PREF = "server_base"
@@ -66,7 +66,7 @@ object ServerManager {
     private fun get(url: String, timeout: Int): String {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = timeout; c.readTimeout = timeout
-        c.setRequestProperty("User-Agent", "Q-unlimited/1.5")
+        c.setRequestProperty("User-Agent", "Q-Dark/1.5.1")
         if (c.responseCode !in 200..299) throw RuntimeException("${c.responseCode}")
         return c.inputStream.bufferedReader(Charsets.UTF_8).readText()
     }
@@ -82,7 +82,7 @@ object UpdateManager {
             .openConnection() as HttpURLConnection
         c.connectTimeout = 15000; c.readTimeout = 15000
         c.setRequestProperty("Accept", "application/vnd.github+json")
-        c.setRequestProperty("User-Agent", "Q-unlimited/1.5")
+        c.setRequestProperty("User-Agent", "Q-Dark/1.5.1")
         if (c.responseCode !in 200..299) null else {
             val o = JSONObject(c.inputStream.bufferedReader(Charsets.UTF_8).readText())
             var apk = ""
@@ -112,7 +112,7 @@ object UpdateManager {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 20000; c.readTimeout = 120000
         c.instanceFollowRedirects = true
-        val file = File(ctx.cacheDir, "q-unlimited-update.apk")
+        val file = File(ctx.cacheDir, "q-dark-update.apk")
         c.inputStream.use { input -> file.outputStream().use { input.copyTo(it) } }
         val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file)
         val intent = Intent(Intent.ACTION_VIEW).apply {

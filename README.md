@@ -1,6 +1,9 @@
-# Q unlimited
+# Q Dark
 
 تطبيق أندرويد عربي (RTL) للشات مع نموذج **Qwen4-35B-A3B-Uncensored** المستضاف على Hugging Face Spaces.
+
+## الجديد في 1.5.1
+- الاسم بقى Q Dark.
 
 ## الجديد في 1.5
 - ثيمات من جوه التطبيق: شبه ChatGPT وClaude وGemini وInstinct.

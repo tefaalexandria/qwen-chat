@@ -416,7 +416,7 @@ private fun ChatRoot(palette: Palette, db: ChatDb, theme: String, onTheme: (Stri
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            "Q unlimited", fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                            "Q Dark", fontSize = 18.sp, fontWeight = FontWeight.Bold,
                             color = palette.text
                         )
                         IconButton(onClick = { openAndClose(null) }) {
@@ -567,7 +567,7 @@ private fun ChatRoot(palette: Palette, db: ChatDb, theme: String, onTheme: (Stri
     }
     if (showAbout) {
         AlertDialog(onDismissRequest = { showAbout = false },
-            title = { Text("Q unlimited") },
+            title = { Text("Q Dark") },
             text = { Text("الإصدار " + UpdateManager.VERSION + "\n\n" +
                 "تطبيق شات عربي مع نموذج Qwen، بيستنى الرد في الخلفية وبيحفظ محادثاتك على موبايلك بس.\n\n" +
                 "المطوّر: أحمد توفيق — محاسب قانوني\nمكتب محاسبة أحمد توفيق، الهانوفيل، الإسكندرية\n" +
@@ -789,7 +789,7 @@ private fun ChatScreen(
                 Icon(IconMenu, "المحادثات", tint = palette.text)
             }
             Text(
-                "Q unlimited",
+                "Q Dark",
                 fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = palette.text,
